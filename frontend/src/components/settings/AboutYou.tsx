@@ -32,7 +32,7 @@ const VALUE_LABEL: Record<string, string> = {
   not_newsletter: "Not a newsletter",
 };
 const VALUES = Object.keys(VALUE_LABEL);
-const SOURCE_LABEL: Record<string, string> = { asked: "You answered", learned: "Learned", user: "You set", onboarding: "First run" };
+const SOURCE_LABEL: Record<string, string> = { asked: "You answered", learned: "Learned", user: "You set", onboarding: "First run", ask: "You told Ask" };
 
 // People first by how much they matter, then by name.
 const rank = (v: string) => VALUES.indexOf(v);

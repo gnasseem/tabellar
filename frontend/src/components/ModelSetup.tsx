@@ -322,14 +322,19 @@ export function CloudPanel({ state, slot, current: model, refresh, onSaved }: Pa
   const [selected, setSelected] = useState("");
   const [busy, setBusy] = useState<"" | "check" | "save">("");
   const [error, setError] = useState("");
+  // The pair Tabellar picks from the provider's list (pairFor in server/setup.ts).
+  const [pair, setPair] = useState<{ careful: string; fast: string } | null>(null);
+  const [other, setOther] = useState(false);
+  const [moreProviders, setMoreProviders] = useState(false);
 
   const check = useCallback(
     async (withKey: string) => {
       setBusy("check");
       setError("");
       try {
-        const r = await setupPost<{ models: string[]; suggested?: string }>("/cloud/models", { provider: providerId, baseUrl, key: withKey });
+        const r = await setupPost<{ models: string[]; suggested?: string; pair?: { careful: string; fast: string } | null }>("/cloud/models", { provider: providerId, baseUrl, key: withKey });
         setModels(r.models);
+        setPair(slot === "careful" ? (r.pair ?? null) : null);
         setQuery("");
         setSelected((prev) => (r.models.includes(prev) ? prev : r.suggested && (r.models.includes(r.suggested) || !r.models.length) ? r.suggested : (r.models[0] ?? "")));
       } catch (e) {
@@ -339,12 +344,14 @@ export function CloudPanel({ state, slot, current: model, refresh, onSaved }: Pa
         setBusy("");
       }
     },
-    [providerId, baseUrl],
+    [providerId, baseUrl, slot],
   );
 
   // A provider whose key is already saved lists its models straight away.
   useEffect(() => {
     setModels(null);
+    setPair(null);
+    setOther(false);
     setKey("");
     setError("");
     setSelected(current?.provider === providerId ? current.model : "");
@@ -375,16 +382,43 @@ export function CloudPanel({ state, slot, current: model, refresh, onSaved }: Pa
   };
 
   const inUse = !!current && current.provider === providerId && current.model === selected && !key && current.ready;
+  const pairInUse = !!pair && !!current && current.provider === providerId && current.model === pair.careful && !key && current.ready;
+  // Both slots at once: the writer, then the reader with the key now saved.
+  const usePair = async () => {
+    if (!pair) return;
+    setBusy("save");
+    setError("");
+    try {
+      await setupPost("/model", { slot: "careful", provider: providerId, baseUrl, key, model: pair.careful });
+      await setupPost("/model", { slot: "fast", provider: providerId, baseUrl, key: "", model: pair.fast });
+      setKey("");
+      setSelected(pair.careful);
+      await refresh();
+      onSaved?.();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  };
+  // The usual ones first; the rest a click away.
+  const FIRST = new Set(["plus", "openrouter", "anthropic", "openai", "gemini"]);
+  const providers = moreProviders || !FIRST.has(providerId) ? state.providers : state.providers.filter((p) => FIRST.has(p.id));
 
   return (
     <div className="space-y-4">
       <div>
         <p className="label mb-1">Provider</p>
         <div role="radiogroup" aria-label="Provider" className="-mx-2 grid sm:grid-cols-2">
-          {state.providers.map((p) => (
-            <Choice key={p.id} on={p.id === providerId} onClick={() => setProviderId(p.id)} title={p.name} right={p.hasKey ? "Key saved" : undefined} />
+          {providers.map((p) => (
+            <Choice key={p.id} on={p.id === providerId} onClick={() => setProviderId(p.id)} title={p.name} hint={HINTS[p.id]} right={p.hasKey ? "Key saved" : undefined} />
           ))}
         </div>
+        {providers.length < state.providers.length && (
+          <button type="button" className="link mt-1" onClick={() => setMoreProviders(true)}>
+            More providers
+          </button>
+        )}
       </div>
 
       {providerId === "plus" ? (
@@ -435,10 +469,42 @@ export function CloudPanel({ state, slot, current: model, refresh, onSaved }: Pa
                 {busy === "check" ? "Checking" : models && !key ? "Refresh" : "Check key"}
               </button>
             </div>
-            <p className="mt-1.5 text-xs text-ink2">Stored in {vault()}. Usage is billed by {providerId === "custom" ? "your provider" : provider.name}.</p>
+            <p className="mt-1.5 text-xs text-ink2">
+              {provider.keyUrl && !provider.hasKey ? `Make an account at ${provider.name}, add a little credit, press Create key, copy it and paste it here. ` : ""}
+              Stored in {vault()}. {providerId === "custom" ? "Your provider" : provider.name} bills you for what is used; its page shows the price.
+            </p>
           </form>
 
-          {models && (
+          {models && pair && !other && (
+            <div>
+              <span className="label mb-1 block">Picked for you</span>
+              <div className="rounded-[10px] border border-line-soft">
+                {[
+                  { what: "Writes drafts and answers", name: pair.careful },
+                  ...(pair.fast !== pair.careful ? [{ what: "Reads each email", name: pair.fast }] : []),
+                ].map((r, i) => (
+                  <div key={r.what} className={`grid min-h-11 grid-cols-[150px_minmax(0,1fr)] items-center gap-3 px-3 text-[13.5px] ${i ? "border-t border-line-soft" : ""}`}>
+                    <span className="text-ink3">{r.what}</span>
+                    <span className="truncate font-mono text-[12.5px] text-ink">{r.name}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-3 flex min-h-8 flex-wrap items-center gap-3">
+                {pairInUse ? (
+                  <InUse name={pair.careful} />
+                ) : (
+                  <button type="button" className={btnPrimary} disabled={busy !== ""} onClick={usePair}>
+                    {busy === "save" ? "Saving" : "Use these"}
+                  </button>
+                )}
+                <button type="button" className="link" onClick={() => setOther(true)}>
+                  Choose another model
+                </button>
+              </div>
+            </div>
+          )}
+
+          {models && (!pair || other) && (
             <div>
               <div className="mb-1 flex items-baseline justify-between">
                 <span className="label">Model</span>
@@ -477,6 +543,15 @@ export function CloudPanel({ state, slot, current: model, refresh, onSaved }: Pa
     </div>
   );
 }
+
+// What each of the usual providers is, for someone who has heard of none.
+const HINTS: Record<string, string> = {
+  plus: "No key, no account elsewhere",
+  openrouter: "One key for every model",
+  anthropic: "Claude",
+  openai: "ChatGPT's models",
+  gemini: "Google's models",
+};
 
 // Tabellar+: one code, no key and no model to choose. Both slots are set.
 function PlusForm({ current, onSaved }: { current: boolean; onSaved: () => Promise<void> }) {

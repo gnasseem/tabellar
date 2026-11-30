@@ -39,7 +39,7 @@ import { endPass, runOnMail, runTimed, startPass } from "./automations.ts";
 import { tellMeetings } from "./prep.ts";
 import { answered, anyCaughtUp, beat, onWake, sinceWoke, woke } from "./awake.ts";
 import { place } from "./place.ts";
-import { firstReadState, relearnStyle, startFirstRead } from "./firstRead.ts";
+import { firstReadState, refreshWork, relearnStyle, startFirstRead } from "./firstRead.ts";
 import { listAccounts, refreshStaleSendAs, replyFrom, type Account } from "./accounts.ts";
 import { syncDrafts, threadDrafts, withdrawAnswered } from "./drafts.ts";
 import { ownWords, recipients } from "./writing.ts";
@@ -557,6 +557,7 @@ export async function runCycle(): Promise<void> {
       void relearnStyle(userId).catch((e) => console.error("[engine] style:", (e as Error).message));
       startedUp = true;
     }
+    void refreshWork(userId).catch((e) => console.error("[engine] what you work on:", (e as Error).message));
     // Until the first read of every mailbox is done, carry it on in the background.
     const unread = await db.from("accounts").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("paused", false).is("read_at", null);
     if ((await firstReadState(userId)).step !== "done" || unread.count) void startFirstRead(userId, () => planNew(userId));

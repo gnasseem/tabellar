@@ -450,6 +450,41 @@ export const PROVIDERS: Provider[] = [
   { id: "custom", name: "Other (OpenAI-compatible)", format: "openai", baseUrl: "", keyUrl: "" },
 ];
 
+// The pair Tabellar picks from a provider's list, so nobody has to know model
+// names: one that writes (drafts, Ask) and a cheaper, quicker one that reads
+// each email. The newest of the first pattern listed that matches; nothing
+// when none does.
+const PAIRS: Record<string, { careful: RegExp[]; fast: RegExp[] }> = {
+  anthropic: { careful: [/^claude-opus-\d/, /^claude-sonnet-\d/], fast: [/^claude-haiku-\d/] },
+  openrouter: {
+    careful: [/^anthropic\/claude-opus-\d/, /^anthropic\/claude-sonnet-\d/, /^openai\/gpt-\d+(\.\d+)?$/, /^google\/gemini-[\d.]+-pro$/],
+    fast: [/^anthropic\/claude-haiku-\d/, /^google\/gemini-[\d.]+-flash$/, /^openai\/gpt-\d+(\.\d+)?-mini$/],
+  },
+  openai: { careful: [/^gpt-\d+(\.\d+)?$/], fast: [/^gpt-\d+(\.\d+)?-mini$/] },
+  gemini: { careful: [/^(models\/)?gemini-[\d.]+-pro$/], fast: [/^(models\/)?gemini-[\d.]+-flash$/] },
+};
+const NOT_PICKED = /preview|exp|latest|beta|alpha|vision|search|instruct|-\d{4}-?\d{2}-?\d{2}|:free/i;
+// "claude-opus-5-5" before "claude-opus-5": the numbers in it, compared in turn.
+const newer = (a: string, b: string) => {
+  const [x, y] = [a, b].map((m) => (m.match(/\d+/g) ?? []).map(Number));
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((y[i] ?? -1) !== (x[i] ?? -1)) return (y[i] ?? -1) - (x[i] ?? -1);
+  return a.length - b.length;
+};
+export function pairFor(providerId: string, models: string[]): { careful: string; fast: string } | null {
+  const want = PAIRS[providerId];
+  if (!want) return null;
+  const first = (patterns: RegExp[]) => {
+    for (const re of patterns) {
+      const hits = models.filter((m) => re.test(m) && !NOT_PICKED.test(m)).sort(newer);
+      if (hits.length) return hits[0];
+    }
+    return "";
+  };
+  const careful = first(want.careful);
+  if (!careful) return null;
+  return { careful, fast: first(want.fast) || careful };
+}
+
 // Models that are not for chat, left out of the lists.
 const NOT_CHAT = /embed|whisper|tts|dall-e|moderation|audio|realtime|transcri|image|rerank|guard|babbage|davinci/i;
 
@@ -602,7 +637,7 @@ export async function handleSetup(req: Request, path: string): Promise<Response>
       if (models === "unauthorized") return json({ error: `${p.name} rejected that API key.` }, 400);
       const config = loadConfig();
       const current = [config.model, config.fastModel].find((m) => m?.provider === p.id)?.model;
-      return json({ models: models ?? [], suggested: current ?? p.suggested });
+      return json({ models: models ?? [], suggested: current ?? p.suggested, pair: pairFor(p.id, models ?? []) });
     }
 
     if (path === "/plus" && req.method === "POST") {

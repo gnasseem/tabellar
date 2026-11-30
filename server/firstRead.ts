@@ -304,6 +304,39 @@ export async function relearnStyle(userId: string): Promise<void> {
   if (account) await (await learnFromSent(userId, account, { facts: false })).style?.();
 }
 
+// What the user works on changes; once a week their role and current work,
+// as learned from sent mail, are read again from the last month of it. Only
+// a line that was learned is replaced: one the user wrote or edited stays,
+// and one they deleted is not brought back.
+const FACTS_EVERY_MS = 7 * DAY;
+let refreshing = false;
+export async function refreshWork(userId: string): Promise<void> {
+  if (refreshing || !modelConfigured()) return;
+  const { data: me } = await db.from("profiles").select("facts_at").eq("id", userId).maybeSingle();
+  const state = await firstReadState(userId);
+  if (state.step !== "done" || !state.learned) return;
+  if (!me?.facts_at) return void (await db.from("profiles").update({ facts_at: new Date().toISOString() }).eq("id", userId));
+  if (Date.now() - new Date(String(me.facts_at)).getTime() < FACTS_EVERY_MS) return;
+  refreshing = true;
+  try {
+    await db.from("profiles").update({ facts_at: new Date().toISOString() }).eq("id", userId);
+    const { data: learned } = await db.from("preferences").select("id, value").eq("user_id", userId).eq("kind", "fact").eq("source", "learned");
+    const rows = (learned ?? []).filter((r) => String(r.value).startsWith(ROLE) || String(r.value).startsWith(WORK));
+    if (!rows.length) return;
+    const { data: sent } = await db.from("emails").select("recipients, subject, body_text").eq("user_id", userId).contains("label_ids", ["SENT"]).gte("received_at", new Date(Date.now() - 30 * DAY).toISOString()).order("received_at", { ascending: false }).limit(60);
+    const mine = (sent ?? []).map((e) => ({ to: String(e.recipients ?? ""), subject: String(e.subject ?? ""), own: ownWords(String(e.body_text ?? "")) })).filter((e) => e.own);
+    if (mine.length < 3) return;
+    const sample = ["The newest sent emails:", ...mine.slice(0, 20).map((e) => `To: ${clip(e.to, 80)}\nSubject: ${e.subject}\n${clip(e.own, 500)}\n---`)].join("\n");
+    const read = await factsFromSent(sample);
+    for (const [prefix, now] of [[ROLE, read.role], [WORK, read.work]] as const) {
+      const row = rows.find((r) => String(r.value).startsWith(prefix));
+      if (row && now && `${prefix}${now}` !== row.value) await db.from("preferences").update({ value: `${prefix}${now}`, evidence: "From your sent mail this month", updated_at: new Date().toISOString() }).eq("id", row.id);
+    }
+  } finally {
+    refreshing = false;
+  }
+}
+
 // ── The last month (or the week, or three months) ───────────────────────────
 
 // Fetch the bodies of the inbox mail from those days that is not stored

@@ -34,11 +34,19 @@ There is no hosted service and no sign-up. Your mail is stored in one SQLite fil
 ## Requirements
 
 - macOS, or Linux for [a server of your own](#on-a-server)
-- Node.js 24 or newer
+- Node.js 24 or newer (the installer below brings it when it is missing)
 - A mailbox: Google (Gmail), Outlook or Microsoft 365, or iCloud, Fastmail, Yahoo, AOL, Zoho, GMX, Gmail or any IMAP and SMTP server with an app password
 - For cloud AI, an API key from OpenRouter, Anthropic, OpenAI, Google Gemini, Groq, Mistral, DeepSeek, xAI, Together, Cerebras, or any OpenAI-compatible endpoint. Local AI needs nothing extra: Tabellar installs [Ollama](https://ollama.com) for you.
 
 ## Install
+
+In Terminal:
+
+```bash
+curl -fsSL https://gnasseem.github.io/tabellar/install.sh | sh
+```
+
+The installer ([docs/install.sh](docs/install.sh)) uses the Node.js 24 already there, or downloads it from nodejs.org, checks it against its published checksum and keeps it in `~/.tabellar-runtime`; installs Tabellar from npm there, links `tabellar` into `~/.local/bin`, and starts it. Nothing needs sudo. With Node.js 24 already installed, the same by hand:
 
 ```bash
 npm install -g tabellar
