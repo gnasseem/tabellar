@@ -40,6 +40,8 @@ type Brief = {
 type CalEvent = { id: string; title: string; start: string; end: string; allDay: boolean; attendees: string[]; people?: string[]; htmlLink: string | null };
 
 const DAY = 86_400_000;
+// Answers that throw something away are never the one primary button.
+const LETS_GO = /^(discard|dismiss|drop|delete|not this|no)$/i;
 const LAND_MS = 300;
 
 function ago(iso: string): string {
@@ -55,7 +57,7 @@ function today(): string {
 function when(n: Line): string {
   if (n.kind === "wait") return ago(n.sent_at);
   if (n.kind === "todo") return n.due && n.due < today() ? "Overdue" : "Today";
-  if (n.kind === "meeting" && n.start) return shortWhen(n.start) === clock(n.start) ? clock(n.start) : `${new Date(n.start).toLocaleDateString([], { weekday: "short" })} ${clock(n.start)}`;
+  if (n.kind === "meeting" && n.start) return new Date(n.start).toDateString() === new Date().toDateString() ? clock(n.start) : `${new Date(n.start).toLocaleDateString([], { weekday: "short" })} ${clock(n.start)}`;
   return "";
 }
 
@@ -279,16 +281,18 @@ export default function BriefingView() {
 
   if (reading) return <ReaderById emailId={reading} onClose={() => (setReading(null), load())} />;
 
-  const head = (name: string, action?: ReactNode) => (
-    <div className="flex items-baseline justify-between gap-4 px-6 pb-2 pt-9">
-      <h2 className="font-brand text-[19px] font-[620] leading-none text-ink">{name}</h2>
+  const section = (id: string, name: string, count?: number, action?: ReactNode) => (
+    <div id={id} className="flex items-baseline justify-between gap-4 px-2 pb-2.5 pt-10">
+      <h2 className="flex items-baseline gap-2 font-brand text-[19px] font-[620] leading-none text-ink">
+        {name}
+        {!!count && <span className="font-sans text-[12.5px] font-medium tabular-nums text-ink3">{count.toLocaleString()}</span>}
+      </h2>
       {action}
     </div>
   );
-  const quiet = (text: string) => <p className="px-6 py-1.5 text-ink3">{text}</p>;
   // Under a section: what is past its length.
   const more = (text: string, run: () => void) => (
-    <p className="px-6 pt-2">
+    <p className="px-2 pt-2.5">
       <button className="link" onClick={run}>
         {text}
       </button>
@@ -303,7 +307,7 @@ export default function BriefingView() {
         {n.options.map((o, i) => (
           <button
             key={o.pick}
-            className={`btn btn-sm max-w-[190px] ${i > 0 ? "btn-plain" : on && need ? "btn-pri" : ""}`}
+            className={`btn btn-sm max-w-[190px] ${i > 0 ? "btn-plain" : on && need && !LETS_GO.test(o.label) ? "btn-pri" : ""}`}
             title={o.sends ?? o.label}
             onClick={(e) => (e.stopPropagation(), void answer(n, o))}
             onDoubleClick={(e) => e.stopPropagation()}
@@ -314,8 +318,8 @@ export default function BriefingView() {
       </span>
     );
     return (
-      <div key={n.key} data-line className={`mx-2 rounded-[12px] transition-colors duration-150 ${on ? "bg-side" : "hover:bg-hover"}`}>
-        <div role="option" aria-selected={on} className="flex min-h-[58px] cursor-default items-center gap-3.5 px-4 py-2" title={on ? undefined : n.text} onClick={() => setCursorKey(n.key)} onDoubleClick={() => open(n)}>
+      <div key={n.key} data-line className={`rounded-[12px] transition-colors duration-150 ${on ? "bg-raised shadow-control" : "hover:bg-hover"}`}>
+        <div role="option" aria-selected={on} className="flex min-h-[60px] cursor-default items-center gap-3.5 px-3.5 py-2" title={on ? undefined : n.text} onClick={() => setCursorKey(n.key)} onDoubleClick={() => open(n)}>
           <Monogram who={n.who} asks={n.kind === "question" || n.kind === "proof"} />
           <span className="min-w-0 flex-1">
             <span className="flex min-w-0 items-baseline gap-2">
@@ -327,9 +331,9 @@ export default function BriefingView() {
           {answers("hidden pl-2 md:flex")}
         </div>
         {on && (n.shows || n.options.length > 0) && (
-          <div className={`px-4 pb-3 pl-[65px] text-[13px] leading-relaxed text-ink2 ${n.shows ? "" : "md:hidden"}`}>
+          <div className={`px-3.5 pb-3.5 pl-[63px] text-[13px] leading-relaxed text-ink2 ${n.shows ? "" : "md:hidden"}`}>
             {n.shows && (
-              <div className="max-w-[62ch] rounded-[10px] bg-canvas px-4 py-3 shadow-control">
+              <div className="max-w-[62ch] rounded-[10px] border border-line-soft bg-canvas px-4 py-3">
                 <Shows line={n} onAnswer={(a) => void answer(n, a)} />
               </div>
             )}
@@ -340,14 +344,14 @@ export default function BriefingView() {
     );
   };
   const now = new Date();
-  const weekday = now.toLocaleDateString([], { weekday: "long" });
-  const date = now.toLocaleDateString([], { day: "numeric", month: "long" });
+  const date = now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
   const hour = now.getHours();
   const greeting = hour < 5 ? "Good night" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const first = String(profile.display_name ?? "").trim().split(/\s+/)[0];
   const nextUp = events?.find((e) => !e.allDay && new Date(e.start).getTime() > Date.now());
   const count = needs.length + (brief?.more ?? 0);
   const owed = waiting.length + (show("waiting") ? (brief?.waitingMore ?? 0) : 0);
+  const handled = show("handled") ? (brief?.handled ?? []) : [];
   // Where things stand, from the lines below, when there is no paragraph.
   const stands = [
     show("needs") && (count ? `${count.toLocaleString()} ${count === 1 ? "thing needs" : "things need"} you today.` : "Nothing needs you today."),
@@ -355,17 +359,22 @@ export default function BriefingView() {
     show("calendar") && nextUp && `${nextUp.title} at ${clock(nextUp.start)}.`,
   ].filter(Boolean).join(" ");
   const main = brief?.settings.summary && brief.summary ? brief.summary : stands;
+  const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   const facts = [
-    show("needs") && { n: count, label: count === 1 ? "needs you" : "need you", need: count > 0 },
-    show("waiting") && { n: owed, label: owed === 1 ? "owes you" : "owe you", need: false },
-    show("calendar") && events && { n: events.length, label: events.length === 1 ? "event today" : "events today", need: false },
-  ].filter((f) => f && f.n > 0) as { n: number; label: string; need: boolean }[];
+    show("needs") && { n: count, label: count === 1 ? "needs you" : "need you", need: count > 0, to: "brief-needs" },
+    show("waiting") && { n: owed, label: owed === 1 ? "owes you" : "owe you", need: false, to: "brief-waiting" },
+    show("calendar") && events && { n: events.length, label: events.length === 1 ? "event today" : "events today", need: false, to: "brief-day" },
+    handled.length > 0 && { n: handled.length, label: "handled for you", need: false, to: "brief-handled" },
+  ].filter((f) => f && f.n > 0) as { n: number; label: string; need: boolean; to: string }[];
   const calendar = show("calendar") && (calError || !!events?.length);
+  const HANDLED = 4;
+  // One row per sender: four printer notices are one line.
+  const bySender = [...handled.reduce((m, h) => m.set(h.who, [...(m.get(h.who) ?? []), h]), new Map<string, Handled[]>()).values()];
 
   return (
     <>
-      <div className="relative min-h-0 flex-1 overflow-y-auto pb-16">
-        <header className="flex items-start gap-3 px-4 pt-4 lg:absolute lg:right-0 lg:top-0 lg:z-[1]">
+      <div className="relative min-h-0 flex-1 overflow-y-auto pb-20">
+        <header className="flex items-start gap-3 px-4 pt-4">
           <button className="iconbtn lg:hidden" onClick={() => setSidebarOpen(true)} aria-label="Show sidebar">
             <Icon name="menu" size={16} />
           </button>
@@ -374,162 +383,186 @@ export default function BriefingView() {
             <Icon name="settings" size={16} />
           </button>
         </header>
-        <div ref={listRef} className="mx-auto w-full max-w-[1080px]">
-          <div className="grid gap-x-12 gap-y-5 border-b border-line-soft px-6 pb-8 pt-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:pt-14">
-            <div>
-              <p className="text-[13px] text-ink3">
-                {greeting}
-                {first ? `, ${first}` : ""}
-              </p>
-              <h1 className="mt-1.5 font-brand text-[46px] font-[600] leading-[1] tracking-[-0.014em] text-ink">
-                {weekday}
-                <span className="block text-ink3">{date}</span>
-              </h1>
-            </div>
-            <div className="min-w-0 self-end lg:pb-1">
-              {!brief ? (
-                <div className="grid gap-2">
-                  <span className="skel block h-3 w-[85%]" />
-                  <span className="skel block h-3 w-[60%]" />
-                </div>
-              ) : (
-                <>
-                  <p className="text-[17px] leading-[1.55] text-ink" aria-busy={writing || undefined}>
-                    {writing && !brief.summary ? <span className="text-ink3">{stands}</span> : main}
-                  </p>
-                  {facts.length > 0 && (
-                    <div className="mt-4 flex flex-wrap gap-x-6 gap-y-1">
-                      {facts.map((f) => (
-                        <span key={f.label} className="flex items-baseline gap-1.5">
-                          <b className={`font-brand text-[22px] font-[620] leading-none ${f.need ? "text-wax-ink" : "text-ink"}`}>{f.n.toLocaleString()}</b>
-                          <span className="text-[12.5px] text-ink3">{f.label}</span>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  {brief.away && <p className="mt-3 text-[12.5px] text-ink3">{brief.away}</p>}
-                </>
-              )}
-            </div>
+        <div ref={listRef} className="mx-auto w-full max-w-[760px] px-4 md:px-8">
+          <div className="px-2 pt-1 md:pt-4">
+            <p className="text-[13px] font-medium text-ink3">{date}</p>
+            <h1 className="mt-2 font-brand text-[40px] font-[600] leading-[1.04] tracking-[-0.014em] text-ink md:text-[46px]">
+              {greeting}
+              {first ? `, ${first}` : ""}
+            </h1>
+            {!brief ? (
+              <div className="mt-5 grid gap-2">
+                <span className="skel block h-3 w-[85%]" />
+                <span className="skel block h-3 w-[60%]" />
+              </div>
+            ) : (
+              <>
+                <p className="mt-4 max-w-[60ch] text-[16.5px] leading-[1.6] text-ink2" aria-busy={writing || undefined}>
+                  {writing && !brief.summary ? <span className="text-ink3">{stands}</span> : main}
+                </p>
+                {facts.length > 0 && (
+                  <div className="mt-6 flex flex-wrap gap-2">
+                    {facts.map((f) => (
+                      <button key={f.label} className="flex items-baseline gap-1.5 rounded-full border border-line-soft bg-raised px-3.5 py-1.5 transition-colors duration-150 hover:bg-hover" onClick={() => jump(f.to)}>
+                        {f.need && <span aria-hidden className="h-[7px] w-[7px] translate-y-[-1px] self-center rounded-full bg-wax" />}
+                        <b className="font-brand text-[17px] font-[620] leading-none tabular-nums text-ink">{f.n.toLocaleString()}</b>
+                        <span className="text-[12.5px] text-ink3">{f.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {brief.away && <p className="mt-3 text-[12.5px] text-ink3">{brief.away}</p>}
+              </>
+            )}
           </div>
+
+          {calendar && (
+            <>
+              {section("brief-day", "Your day")}
+              {calError ? (
+                <p className="px-2 text-ink3">The calendar could not be read</p>
+              ) : (
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {events!.map((ev) => {
+                    const over = !ev.allDay && new Date(ev.end).getTime() < Date.now();
+                    const next = upNext === ev.id;
+                    return (
+                      <div key={ev.id} className={`min-w-0 rounded-[12px] border ${next ? "border-wax/30 bg-raised" : "border-line-soft bg-side"} ${next && ev.people?.length ? "sm:col-span-2" : ""}`}>
+                        <a className="grid min-h-[52px] grid-cols-[64px_minmax(0,1fr)] items-center gap-x-3 rounded-[12px] px-3.5 py-2 transition-colors duration-150 hover:bg-hover" href={ev.htmlLink || undefined} target="_blank" rel="noopener noreferrer">
+                          <span className={`text-[12.5px] tabular-nums ${next ? "font-semibold text-wax-ink" : over ? "text-ink4" : "text-ink3"}`}>{ev.allDay ? "All day" : clock(ev.start)}</span>
+                          <span className="min-w-0">
+                            <span className={`block truncate text-[13.5px] ${over ? "text-ink3" : "font-medium text-ink"}`}>{ev.title}</span>
+                            <span className="block truncate text-[12px] text-ink3">
+                              {ev.allDay ? "" : `until ${clock(ev.end)}`}
+                              {ev.attendees.length > 0 && `${ev.allDay ? "" : ", "}${ev.attendees.join(", ")}`}
+                            </span>
+                          </span>
+                        </a>
+                        {next && !!ev.people?.length && <MeetingPrep title={ev.title} people={ev.people} onOpen={setReading} className="px-3.5 pb-3" />}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+
           {failed && !brief ? (
-            <p className="px-6 pt-6 text-danger" role="alert">
+            <p className="px-2 pt-8 text-danger" role="alert">
               The brief could not be loaded.{" "}
               <button className="link !text-danger" onClick={load}>
                 Try again
               </button>
             </p>
           ) : !brief ? (
-            <div className="pt-9">
-              <SkeletonRows count={9} />
+            <div className="pt-10">
+              <SkeletonRows count={7} />
             </div>
           ) : (
-            <div className={`grid gap-x-6 ${calendar ? "lg:grid-cols-[minmax(0,1fr)_300px]" : ""}`}>
-              <div className="min-w-0">
-                {show("needs") && (
-                  <>
-                    {head("Needs you today")}
-                    {!needs.length ? (
-                      <div className="mx-2 flex items-center gap-3.5 rounded-[12px] px-4 py-3 text-ink2">
-                        <span className="grid h-9 w-9 flex-none place-items-center rounded-full bg-ok-soft text-ok">
-                          <Icon name="check" size={16} />
-                        </span>
-                        You are clear. New mail that needs you shows up here.
-                      </div>
-                    ) : (
-                      <div role="listbox" aria-label="Needs you today">
-                        {needs.map(render)}
-                      </div>
-                    )}
-                    {brief.more > 0 && more(`${brief.more.toLocaleString()} more`, () => setAll(true))}
-                  </>
-                )}
-
-                {brief.changes.length > 0 && (
-                  <>
-                    {head("Changed on your calendar")}
-                    {brief.changes.map((c) => (
-                      <div key={c.id} className="mx-2 flex min-h-[40px] items-center gap-3.5 rounded-[12px] px-4 py-1.5 transition-colors duration-150 hover:bg-hover">
-                        <Icon name="event" size={16} className="flex-none text-ink3" />
-                        <button className="min-w-0 flex-1 truncate text-left text-ink" title={c.text} onClick={() => (c.email_id ? setReading(c.email_id) : setView("meetings"))}>
-                          {c.text}
-                        </button>
-                        <button className="btn btn-plain btn-sm flex-none" onClick={() => mail.undo(c.id).then(() => (addToast("info", "Undone"), refresh())).catch((e) => addToast("error", (e as Error).message))}>
-                          Undo
-                        </button>
-                      </div>
-                    ))}
-                  </>
-                )}
-
-                {waiting.length > 0 && (
-                  <>
-                    {head("Waiting on others")}
-                    <div role="listbox" aria-label="Waiting on others">
-                      {waiting.map(render)}
+            <>
+              {show("needs") && (
+                <>
+                  {section("brief-needs", "Needs you", count)}
+                  {!needs.length ? (
+                    <div className="flex items-center gap-3.5 rounded-[12px] border border-line-soft bg-side px-3.5 py-3.5 text-ink2">
+                      <span className="grid h-9 w-9 flex-none place-items-center rounded-full bg-ok-soft text-ok">
+                        <Icon name="check" size={16} />
+                      </span>
+                      <span>
+                        <span className="block font-medium text-ink">You are clear</span>
+                        <span className="block text-[13px] text-ink3">New mail that needs you shows up here{handled.length ? ", and the rest is handled below" : ""}.</span>
+                      </span>
                     </div>
-                    {brief.waitingMore > 0 && more(`${brief.waitingMore.toLocaleString()} more in Follow-ups`, () => setView("followups"))}
-                  </>
-                )}
-
-                {brief.digests.map((d) => (
-                  <div key={d.id}>
-                    {head(
-                      d.title,
-                      <button className="link" aria-expanded={shownDigest === d.id} onClick={() => setShownDigest(shownDigest === d.id ? null : d.id)}>
-                        {shownDigest === d.id ? "Hide" : `Show ${d.items.length.toLocaleString()}`}
-                      </button>,
-                    )}
-                    {shownDigest === d.id &&
-                      d.items.map((m) => (
-                        <div key={m.email_id} className="row cursor-default !mx-2 !px-4" onClick={() => setReading(m.email_id)} title={m.text}>
-                          <span className="w-[96px] flex-none truncate pr-3 md:w-[164px]">{m.who}</span>
-                          <span className="min-w-0 flex-1 truncate">{m.text}</span>
-                          <time className="w-[46px] flex-none text-right text-xs text-ink3">{shortWhen(m.at)}</time>
-                        </div>
-                      ))}
-                  </div>
-                ))}
-
-                {show("handled") && brief.handled.length > 0 && (
-                  <p className="px-6 pt-10">
-                    <button className="link" onClick={() => setView("history")}>
-                      What Tabellar did for you
-                    </button>
-                  </p>
-                )}
-              </div>
-
-              {calendar && (
-                <aside className="min-w-0 lg:pr-2">
-                  {head("Today")}
-                  {calError ? (
-                    quiet("The calendar could not be read")
                   ) : (
-                    <div className="mx-2 rounded-[12px] bg-side p-1.5">
-                      {events!.map((ev) => {
-                        const over = !ev.allDay && new Date(ev.end).getTime() < Date.now();
-                        return (
-                          <div key={ev.id}>
-                            <a className="grid min-h-[44px] grid-cols-[2px_minmax(0,1fr)] items-center gap-x-3 rounded-[9px] px-2.5 py-1.5 transition-colors duration-150 hover:bg-hover" href={ev.htmlLink || undefined} target="_blank" rel="noopener noreferrer">
-                              <span className={`h-full min-h-[28px] rounded-full ${upNext === ev.id ? "bg-wax" : "bg-line"}`} />
-                              <span className="min-w-0">
-                                <span className={`block truncate ${over ? "text-ink3" : "font-medium text-ink"}`}>{ev.title}</span>
-                                <span className="block truncate text-[12.5px] text-ink3">
-                                  {ev.allDay ? "All day" : `${clock(ev.start)} to ${clock(ev.end)}`}
-                                  {ev.attendees.length > 0 && `, ${ev.attendees.join(", ")}`}
-                                </span>
-                              </span>
-                            </a>
-                            {upNext === ev.id && !!ev.people?.length && <MeetingPrep title={ev.title} people={ev.people} onOpen={setReading} className="px-3 pb-2" />}
-                          </div>
-                        );
-                      })}
+                    <div role="listbox" aria-label="Needs you" className="grid grid-cols-1 gap-0.5">
+                      {needs.map(render)}
                     </div>
                   )}
-                </aside>
+                  {brief.more > 0 && more(`${brief.more.toLocaleString()} more`, () => setAll(true))}
+                </>
               )}
-            </div>
+
+              {brief.changes.length > 0 && (
+                <>
+                  {section("brief-changes", "Changed on your calendar")}
+                  {brief.changes.map((c) => (
+                    <div key={c.id} className="flex min-h-[44px] items-center gap-3.5 rounded-[12px] px-3.5 py-1.5 transition-colors duration-150 hover:bg-hover">
+                      <Icon name="event" size={16} className="flex-none text-ink3" />
+                      <button className="min-w-0 flex-1 truncate text-left text-ink" title={c.text} onClick={() => (c.email_id ? setReading(c.email_id) : setView("meetings"))}>
+                        {c.text}
+                      </button>
+                      <button className="btn btn-plain btn-sm flex-none" onClick={() => mail.undo(c.id).then(() => (addToast("info", "Undone"), refresh())).catch((e) => addToast("error", (e as Error).message))}>
+                        Undo
+                      </button>
+                    </div>
+                  ))}
+                </>
+              )}
+
+              {waiting.length > 0 && (
+                <>
+                  {section("brief-waiting", "Waiting on others", owed)}
+                  <div role="listbox" aria-label="Waiting on others" className="grid grid-cols-1 gap-0.5">
+                    {waiting.map(render)}
+                  </div>
+                  {brief.waitingMore > 0 && more(`${brief.waitingMore.toLocaleString()} more in Follow-ups`, () => setView("followups"))}
+                </>
+              )}
+
+              {brief.digests.map((d) => (
+                <div key={d.id}>
+                  {section(
+                    `brief-digest-${d.id}`,
+                    d.title,
+                    d.items.length,
+                    <button className="link" aria-expanded={shownDigest === d.id} onClick={() => setShownDigest(shownDigest === d.id ? null : d.id)}>
+                      {shownDigest === d.id ? "Hide" : "Show"}
+                    </button>,
+                  )}
+                  {shownDigest === d.id &&
+                    d.items.map((m) => (
+                      <div key={m.email_id} className="row cursor-default !mx-0 !rounded-[10px] !px-3.5" onClick={() => setReading(m.email_id)} title={m.text}>
+                        <span className="w-[96px] flex-none truncate pr-3 md:w-[164px]">{m.who}</span>
+                        <span className="min-w-0 flex-1 truncate">{m.text}</span>
+                        <time className="w-[46px] flex-none text-right text-xs text-ink3">{shortWhen(m.at)}</time>
+                      </div>
+                    ))}
+                </div>
+              ))}
+
+              {handled.length > 0 && (
+                <>
+                  {section(
+                    "brief-handled",
+                    "Handled for you",
+                    handled.length,
+                    <button className="link" onClick={() => setView("history")}>
+                      See all
+                    </button>,
+                  )}
+                  <div className="overflow-hidden rounded-[12px] border border-line-soft">
+                    {bySender.slice(0, HANDLED).map((hs, i) => {
+                      const h = hs[0];
+                      return (
+                        <button key={h.who} className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline sm:grid-cols-[minmax(0,170px)_minmax(0,1fr)_auto] gap-x-3 px-3.5 py-2.5 text-left transition-colors duration-150 hover:bg-hover ${i ? "border-t border-line-soft" : ""}`} onClick={() => (hs.length > 1 ? setView("history") : setReading(h.email_id))} title={h.subject}>
+                          <span className="flex min-w-0 items-baseline gap-1.5">
+                            <span className="truncate text-[13px] font-medium text-ink">{h.who}</span>
+                            {hs.length > 1 && <span className="flex-none text-[12px] tabular-nums text-ink3">{hs.length}</span>}
+                          </span>
+                          <span className="truncate text-[13px] text-ink2 max-sm:hidden">{h.subject.replace(/^(re|fwd?):\s*$/i, "") || "(no subject)"}</span>
+                          <span className="max-w-[180px] truncate text-[12px] text-ink3">{h.what}</span>
+                        </button>
+                      );
+                    })}
+                    {bySender.length > HANDLED && (
+                      <button className="w-full border-t border-line-soft px-3.5 py-2 text-left text-[12.5px] text-ink3 transition-colors duration-150 hover:bg-hover" onClick={() => setView("history")}>
+                        {bySender.slice(HANDLED).reduce((n, hs) => n + hs.length, 0).toLocaleString()} more, sorted and filed without you
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </>
           )}
         </div>
       </div>

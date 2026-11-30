@@ -287,7 +287,8 @@ export async function brief(userId: string, { all: every = false } = {}): Promis
     changes: ((events.data ?? []) as Row[]).map((r) => ({ id: String(r.id), text: String(r.summary), email_id: (r.email_id as string) ?? null, at: String(r.created_at) })),
     away: await awayLine(userId, profile?.away as Away | null),
     digests,
-    summary: settings.summary && current(written, today, settings, all.map((n) => n.key)) ? written!.text : null,
+    // Written from the waiting lines too, so it is stale once one of those goes.
+    summary: settings.summary && current(written, today, settings, [...all.map((n) => n.key), ...waiting.map((w) => `wait:${w.key}`)], all.map((n) => n.key)) ? written!.text : null,
     needs,
     more: Math.max(0, all.length - length),
     proof: await proofLine(userId, profile, today),
@@ -402,9 +403,11 @@ export async function tellBrief(userId: string, { at = new Date(), fresh = true,
 
 type Summary = { day: string; tone: string; text: string; keys: string[] };
 
-// Today's, in the tone chosen, and nothing it was written from has been dealt with since.
-function current(s: Summary | null, day: string, settings: BriefSettings, open: string[]): boolean {
-  return s?.day === day && s.tone === settings.tone && s.keys.every((k) => open.includes(k));
+// Today's, in the tone chosen, nothing it was written from has been dealt
+// with since, and the first lines now were among those it was written from.
+const LEADS = 3;
+function current(s: Summary | null, day: string, settings: BriefSettings, open: string[], first: string[]): boolean {
+  return s?.day === day && s.tone === settings.tone && s.keys.every((k) => open.includes(k)) && first.slice(0, LEADS).every((k) => s.keys.includes(k));
 }
 
 // Every number and name the paragraph gives is in the lines it was written from.
@@ -454,7 +457,8 @@ export function prepareBrief(userId: string, opts: { now?: boolean } = {}): Prom
       const t = await briefParagraph(lines, TONES[settings.tone]);
       if (t && supported(t, lines)) text = t;
     }
-    await db.from("profiles").update({ brief_summary: { day, tone: settings.tone, text, keys: b.needs.map((n) => n.key) } }).eq("id", userId);
+    const keys = [...b.needs.map((n) => n.key), ...(settings.sections.includes("waiting") ? b.waiting.map((w) => w.key) : [])];
+    await db.from("profiles").update({ brief_summary: { day, tone: settings.tone, text, keys } }).eq("id", userId);
     return text || null;
   })().finally(() => {
     writing = null;
