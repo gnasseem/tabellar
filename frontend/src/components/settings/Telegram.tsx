@@ -107,13 +107,19 @@ export function Telegram() {
             >
               <ol className="list-decimal space-y-1 pl-[18px] leading-snug text-ink2 marker:text-ink3">
                 <li>
-                  <a className="link" href="https://t.me/BotFather?text=%2Fnewbot" target="_blank" rel="noreferrer">
-                    Open @BotFather
-                  </a>{" "}
-                  and send <span className="font-mono text-ink">/newbot</span>
+                  Have Telegram on your phone or this computer, signed in.{" "}
+                  <a className="link" href="https://telegram.org/apps" target="_blank" rel="noreferrer">
+                    Get it here
+                  </a>
                 </li>
                 <li>
-                  Answer Tabellar for the name, and for the username{" "}
+                  <a className="link" href="https://t.me/BotFather?text=%2Fnewbot" target="_blank" rel="noreferrer">
+                    Open @BotFather
+                  </a>
+                  , Telegram's own bot for making bots, and send <span className="font-mono text-ink">/newbot</span>
+                </li>
+                <li>
+                  It asks for a name: answer Tabellar. Then for a username: answer{" "}
                   <button
                     type="button"
                     className="link font-mono"
@@ -125,7 +131,8 @@ export function Telegram() {
                   </button>{" "}
                   <span aria-live="polite">{copied ? "Copied" : "(press to copy)"}</span>
                 </li>
-                <li>Copy its whole answer and paste it here</li>
+                <li>It answers with a long message that says "Done! Congratulations". Copy all of it and paste it here</li>
+                <li>Tabellar then shows a code. Send it to your new bot, and that chat is the only one it writes to</li>
               </ol>
               <div className="flex flex-wrap gap-2">
                 <input className="input min-w-[200px] flex-1 font-mono" type="password" autoFocus value={token} onChange={(e) => setToken(e.target.value)} placeholder="BotFather's answer" aria-label="BotFather's answer, with the token" spellCheck={false} autoComplete="off" disabled={busy} />
@@ -138,11 +145,23 @@ export function Telegram() {
           )}
         </>
       ) : state.paired ? (
-        <Row name={`@${state.bot}`} text={state.error ? <span className="text-danger">{state.error}</span> : error ? <span className="text-danger">{error}</span> : `Writes to ${state.who || "you"} and nobody else`}>
-          <button className="btn btn-sm" disabled={busy} onClick={disconnect}>
-            Disconnect
-          </button>
-        </Row>
+        <>
+          <Row name={`@${state.bot}`} text={state.error ? <span className="text-danger">{state.error}</span> : error ? <span className="text-danger">{error}</span> : `Writes to ${state.who || "you"} and nobody else`}>
+            <button className="btn btn-sm" disabled={busy} onClick={disconnect}>
+              Disconnect
+            </button>
+          </Row>
+          <div className="py-3">
+            <p className="mb-1.5 text-ink">In the chat with your bot</p>
+            <ul className="list-disc space-y-1 pl-[18px] leading-snug text-ink2 marker:text-ink3">
+              <li>Brief, Today, Replies and Waiting are the buttons under the chat.</li>
+              <li>Press an answer under a line to do it there; Undo takes it back for ten minutes.</li>
+              <li>Reply to a message about an email in your own words, such as "tell her Thursday works", and Tabellar writes the answer for your yes.</li>
+              <li>Write anything else to ask about your mail, or "remember ..." to keep something for good.</li>
+              <li>/pause stops everything, /resume starts it again.</li>
+            </ul>
+          </div>
+        </>
       ) : state.code ? (
         <Row
           name={

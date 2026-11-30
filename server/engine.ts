@@ -24,7 +24,7 @@
 
 import { DEFAULT_HOME, HOME } from "./config.ts";
 import { db } from "./db.ts";
-import { modelConfigured } from "./llm.ts";
+import { isLocalModel, modelConfigured, notWaiting } from "./llm.ts";
 import { draftReply, HOLD, type EmailRow } from "./replies.ts";
 import { calendarAccount, mail, type LinkedEvent } from "./providers.ts";
 import { syncMail, syncErrors, readBacklog, serial, fillMissingBodies, refreshStored } from "./sync.ts";
@@ -437,9 +437,11 @@ export function checkMail(): void {
 
 // Plan right away after the window triggered an analysis.
 export function kickEngine(): void {
-  localUser()
-    .then((id) => (id ? planNew(id) : undefined))
-    .catch((e) => console.error("[engine] plan:", e));
+  notWaiting(() =>
+    localUser()
+      .then((id) => (id ? planNew(id) : undefined))
+      .catch((e) => console.error("[engine] plan:", e)),
+  );
 }
 
 // ── The loop ────────────────────────────────────────────────────────────────
@@ -720,11 +722,24 @@ async function tellUser(): Promise<void> {
     await runTimed(userId, { fresh });
     await tellBrief(userId, { fresh, awake: sinceWoke() });
     await tellMeetings(userId);
+    await warmForAsk(userId);
   } catch (e) {
     console.error("[engine] notifications:", (e as Error).message);
   } finally {
     telling = false;
   }
+}
+
+// Someone who can Ask (a window open, Telegram paired) gets its prompt read
+// into a local model again once the engine's own work has pushed it out.
+async function warmForAsk(userId: string): Promise<void> {
+  if (!isLocalModel("careful")) return;
+  const { data: bot } = await db.from("telegram").select("chat").eq("user_id", userId).maybeSingle();
+  if (!windowsOpen && !bot?.chat) return;
+  const { data: me } = await db.from("profiles").select("working_hours").eq("id", userId).maybeSingle();
+  const tz = (me?.working_hours as { timezone?: string } | null)?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const { warmAsk } = await import("./ask.ts");
+  await warmAsk(userId, tz).catch((e) => console.error("[engine] warming Ask:", (e as Error).message));
 }
 
 // A copied data folder still reaches the real mailboxes, because the sign-ins

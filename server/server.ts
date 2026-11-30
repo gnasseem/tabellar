@@ -27,7 +27,11 @@ import { handleSetup, refreshPlus, startOllama } from "./setup.ts";
 import { signInUrl, finishSignIn } from "./google.ts";
 import { finishMicrosoftSignIn, isMicrosoftState, microsoftClientId, microsoftSignInUrl } from "./microsoft.ts";
 import { closeInterrupted, sendDueEmails } from "./outbox.ts";
-import { modelConfigured } from "./llm.ts";
+import { modelConfigured, whileUserWaits } from "./llm.ts";
+
+// Routes whose answer the user sits and waits for while a model writes it:
+// their requests go before the engine's on a local model (llm.ts).
+const USER_WAITS = new Set(["/chat", "/chat/warm", "/draft-email", "/refine-draft", "/briefing/summary", "/briefing/answer", "/automations", "/writing/sample", "/calendar/prep"]);
 import { startEngine, windowClosed, windowOpened } from "./engine.ts";
 import { connectAccount } from "./accounts.ts";
 import { wakeDue } from "./snooze.ts";
@@ -204,7 +208,7 @@ export function startServer({ headless = false, stop = () => {} } = {}): Promise
             if (typeof v === "string" && !["host", "connection", "content-length", "transfer-encoding", "keep-alive"].includes(k)) headers.set(k, v);
           }
           const request = new Request(url, { method, headers, body: body ? new Uint8Array(body) : undefined });
-          const response = path.startsWith("/api/setup/") ? await handleSetup(request, path.slice(10)) : await handleApi(request, path.slice(4));
+          const response = path.startsWith("/api/setup/") ? await handleSetup(request, path.slice(10)) : USER_WAITS.has(path.slice(4)) ? await whileUserWaits(() => handleApi(request, path.slice(4))) : await handleApi(request, path.slice(4));
           const out: Record<string, string> = {};
           response.headers.forEach((v, k) => (out[k] = v));
           res.writeHead(response.status, out);

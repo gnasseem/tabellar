@@ -45,7 +45,7 @@ import { messageIdOf, withForward } from "./forward.ts";
 import { htmlToText } from "./mime.ts";
 import { answered, snooze, unsnooze } from "./snooze.ts";
 import { prepFor } from "./prep.ts";
-import { askTabellar, validateRecipients } from "./ask.ts";
+import { askTabellar, validateRecipients, warmAsk } from "./ask.ts";
 import { filesInMailboxes } from "./files.ts";
 import { kickEngine, engineStatus, planNew } from "./engine.ts";
 import { draftReply, sampleReply, writeTo, type EmailRow } from "./replies.ts";
@@ -906,6 +906,13 @@ export async function handleApi(req: Request, path: string): Promise<Response> {
       } catch (e) {
         return json({ error: (e as Error).message }, (e as { status?: number }).status ?? 500);
       }
+    }
+
+    // ── POST /chat/warm: Ask's prompt read into a local model ahead ─────────
+    if (path === "/chat/warm" && req.method === "POST") {
+      const { timezone = "UTC" } = await req.json().catch(() => ({}));
+      await warmAsk(userId, String(timezone)).catch((e) => console.error("[chat] warm:", (e as Error).message));
+      return json({ ok: true });
     }
 
     // ── POST /chat ───────────────────────────────────────────────────────────

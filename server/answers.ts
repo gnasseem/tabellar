@@ -25,9 +25,9 @@ import { htmlToText } from "./mime.ts";
 import { wallClock, type Hours } from "./notify.ts";
 import { answer as answerQuestion, feedback, type Option as QuestionOption } from "./profile.ts";
 import { reversible } from "./reversible.ts";
-import { writeTo } from "./replies.ts";
+import { draftReply, writeTo, type EmailRow } from "./replies.ts";
 import { snooze } from "./snooze.ts";
-import { accountById, addressesOf, defaultAccount, defaultFrom } from "./accounts.ts";
+import { accountById, addressesOf, defaultAccount, defaultFrom, replyFrom } from "./accounts.ts";
 
 const UNDO_MS = 10 * 60_000;
 const DAY = 86_400_000;
@@ -501,4 +501,44 @@ async function proof(userId: string): Promise<Line | null> {
       { label: "No", run: () => set("Left as it is", {}) },
     ],
   };
+}
+
+// ── An answer in the user's own words ───────────────────────────────────────
+
+// The email a line is about, when it is about one.
+export async function emailOfKey(userId: string, key: string): Promise<string | null> {
+  const [kind, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+  const of = async (table: string) => ((await db.from(table).select("email_id").eq("id", id).eq("user_id", userId).maybeSingle()).data?.email_id as string | null) ?? null;
+  if (kind === "read" || kind === "back") return id;
+  if (kind === "draft") return of("draft_emails");
+  if (kind === "act") return of("action_log");
+  if (kind === "sending") return of("scheduled_emails");
+  if (kind === "meeting") return of("meetings");
+  if (kind === "todo") return of("todos");
+  return null;
+}
+
+// What the user wants to say to an email, written as a reply in their
+// style; it waits as a draft, and its line has the answers a draft has.
+export async function replyInWords(userId: string, emailId: string, words: string): Promise<string> {
+  if (!modelConfigured()) throw said("No AI model is set up, so nothing can be written", 409);
+  const { data: e } = await db.from("emails").select("*").eq("id", emailId).eq("user_id", userId).maybeSingle();
+  const to = String(e?.reply_to_email || e?.sender_email || "");
+  if (!e || !to) throw said("That email is no longer in Tabellar", 404);
+  const account = (await accountById(userId, e.account_id as string | null)) ?? (await defaultAccount(userId));
+  const { text, from: writtenFrom } = await draftReply(userId, e as unknown as EmailRow, words);
+  if (!text.trim()) throw said("No reply could be written", 502);
+  const { data: rows } = await db.from("draft_emails").select("id").eq("user_id", userId).eq("email_id", emailId);
+  const had = new Set((rows ?? []).map((r) => String(r.id)));
+  const subject = /^re:/i.test(String(e.subject ?? "")) ? String(e.subject) : `Re: ${e.subject ?? ""}`;
+  const outcome = await act(
+    userId,
+    { kind: "draft", emailId, summary: `Draft a reply to ${to}`, detail: { to: [to], subject, body: text, writtenFrom, accountId: account?.id ?? null, from: account ? replyFrom(account, e as { recipients?: string | null }) : null } },
+    { ...(await engineSettings(userId)), source: "assistant" },
+  );
+  if (outcome !== "done") throw said((await engineSettings(userId)).paused ? "Tabellar is paused" : "The reply could not be kept");
+  const { data: now } = await db.from("draft_emails").select("id").eq("user_id", userId).eq("email_id", emailId);
+  const made = (now ?? []).map((r) => String(r.id)).find((x) => !had.has(x));
+  if (!made) throw said("The reply could not be kept");
+  return `draft:${made}`;
 }

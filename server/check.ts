@@ -2835,6 +2835,29 @@ ok("from now on makes an automation that is off, with what it would have matched
 });
 ok("what is asked is kept as a conversation", () => assert.deepEqual(tgTalk.map((m) => m.role), ["user", "assistant"]));
 
+// The commands, the keyboard and "remember".
+tgText("/pause");
+await until("paused", () => /^Paused\./.test(last().text));
+const tgPaused = (await db.from("profiles").select("engine_paused").eq("id", ansUser).single()).data!.engine_paused;
+tgText("/resume");
+await until("resumed", () => /working again/.test(last().text));
+const tgResumed = (await db.from("profiles").select("engine_paused").eq("id", ansUser).single()).data!.engine_paused;
+tgText("Waiting");
+await until("who owes an answer", () => /^(You wait on \d+|Nobody owes you an answer)/.test(last().text));
+tgText("Replies");
+await until("the replies", () => /waits? for your yes|waiting for your yes/.test(last().text));
+tgText("/help");
+await until("help", () => /Reply to a message about an email/.test(last().text));
+const tgHelp = last();
+tgText("Remember that I never take calls before 10");
+await until("kept", () => /^Kept:/.test(last().text));
+const tgKeptPref = (await db.from("preferences").select("kind, value").eq("user_id", ansUser).eq("source", "ask")).data!;
+ok("/pause and /resume, Waiting and Replies from the keyboard, help, and remember kept as a preference", () => {
+  assert.deepEqual([tgPaused, tgResumed], [true, false]);
+  assert.deepEqual(tgHelp.reply_markup.keyboard.flat().map((k: { text: string }) => k.text), ["Brief", "Today", "Replies", "Waiting"]);
+  assert.deepEqual(tgKeptPref, [{ kind: "fact", value: "I never take calls before 10" }]);
+});
+
 // Read on after a restart, never twice.
 const tgBefore = outs().length;
 telegram.listen();

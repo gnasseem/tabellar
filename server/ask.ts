@@ -6,10 +6,12 @@
 import { accountById, replyFrom } from "./accounts.ts";
 import { engineSettings } from "./actions.ts";
 import { runAgentStepParallel, startAgentSession } from "./agentLoop.ts";
-import { chatWithAssistant, localToUtc, type ChatContext } from "./ai.ts";
+import { chatWithAssistant, localToUtc, warmAssistant, type ChatContext } from "./ai.ts";
 import * as automations from "./automations.ts";
 import { db } from "./db.ts";
+import { notWaiting } from "./llm.ts";
 import { escapeHtml } from "./mime.ts";
+import { profileContext, setPref } from "./profile.ts";
 import { checkedText, type EmailRow } from "./replies.ts";
 import { realAttendees } from "./senders.ts";
 import { stylePrompt, writingFor } from "./writing.ts";
@@ -45,6 +47,20 @@ export function validateRecipients(list: unknown): {
   return { ok: true, emails };
 }
 
+// What Ask's prompt is made of; everything else the model fetches by tools.
+async function askContext(userId: string, timezone: string): Promise<ChatContext> {
+  const [writing, known, { data: me }] = await Promise.all([
+    writingFor(userId, null),
+    profileContext(userId),
+    db.from("profiles").select("display_name").eq("id", userId).single(),
+  ]);
+  return { userDisplayName: (me as { display_name?: string } | null)?.display_name || "User", timezone, style: stylePrompt(writing), known };
+}
+
+export async function warmAsk(userId: string, timezone: string): Promise<void> {
+  await warmAssistant(await askContext(userId, timezone));
+}
+
 export type AskAction = { type: string; data: Record<string, unknown> };
 type Said = { message: string; history?: { role: "user" | "assistant"; content: string }[]; timezone?: string; conversation_id?: unknown };
 
@@ -70,7 +86,7 @@ export async function askTabellar(userId: string, { message, history = [], timez
       .limit(1);
     if (going?.[0]?.id) return going[0].id as string;
     const id = await startAgentSession(db, userId);
-    void runAgentStepParallel(id, db, timezone).catch((e) => console.error("[ask] plan:", e));
+    notWaiting(() => void runAgentStepParallel(id, db, timezone).catch((e) => console.error("[ask] plan:", e)));
     return id;
   };
 
@@ -100,23 +116,19 @@ export async function askTabellar(userId: string, { message, history = [], timez
     return { reply, actions: action ? [action] : [] };
   }
 
-  // Load only what's needed for the system prompt; everything else is fetched on demand by the AI via tools.
-  const [writing, profileResult] = await Promise.all([
-    writingFor(userId, null),
-    db
-      .from("profiles")
-      .select("display_name")
-      .eq("id", userId)
-      .single(),
-  ]);
+  // "Remember that ..." is kept as it was said, without a model.
+  const kept = message.length < 300 && message.match(/^\s*(?:please\s+)?remember(?:\s+that)?[:,]?\s+(.{6,})$/is);
+  if (kept && !(await engineSettings(userId)).paused) {
+    const what = kept[1].trim().replace(/[.!]+$/, "");
+    const rule = /^(never|always|don'?t|do not|only|stop|no )/i.test(what);
+    await setPref(userId, rule ? "rule" : "fact", "", what.charAt(0).toUpperCase() + what.slice(1), "ask", "Said in Ask");
+    const reply = `Kept: ${what}. I use it for drafts, sorting and answers from now on; it is in Settings, under About you.`;
+    const actions = [{ type: "remember", data: { text: what } }];
+    await keep(reply, actions);
+    return { reply, actions };
+  }
 
-  const context: ChatContext = {
-    userDisplayName:
-      (profileResult.data as { display_name?: string } | null)
-        ?.display_name || "User",
-    timezone: timezone,
-    style: stylePrompt(writing),
-  };
+  const context = await askContext(userId, timezone);
 
   const { reply: said, tool_calls, seen } = await chatWithAssistant(
     context,
@@ -143,7 +155,7 @@ export async function askTabellar(userId: string, { message, history = [], timez
   // Pause stops these too; the assistant is told and nothing runs.
   const { paused } = await engineSettings(userId);
   // Paused: nothing is done, but reading and planning go on.
-  const ACTS = new Set(["create_todo", "update_todo", "delete_todo", "save_draft", "delete_draft", "add_knowledge", "create_tag", "send_email", "reply_to_email", "create_meeting", "update_meeting", "delete_meeting", "archive_email", "set_follow_up"]);
+  const ACTS = new Set(["remember", "create_todo", "update_todo", "delete_todo", "save_draft", "delete_draft", "add_knowledge", "create_tag", "send_email", "reply_to_email", "create_meeting", "update_meeting", "delete_meeting", "archive_email", "set_follow_up"]);
   for (const tc of tool_calls.filter((t) => !paused || !ACTS.has(t.name))) {
     if (tc.name === "create_todo") {
       const args = tc.arguments as { text: string };
@@ -240,7 +252,7 @@ export async function askTabellar(userId: string, { message, history = [], timez
         .select("id")
         .single();
       if (draft) actions.push({ type: "save_draft", data: { subject, to, id: draft.id } });
-    } else if (["update_todo", "delete_todo", "update_meeting", "delete_meeting", "delete_draft", "archive_email"].includes(tc.name)) {
+    } else if (["update_todo", "delete_todo", "update_meeting", "delete_meeting", "delete_draft", "archive_email", "remember"].includes(tc.name)) {
       // Carried out while the model was answering (ai.ts).
       if (tc.done) actions.push({ type: tc.name, data: tc.arguments });
     } else if (tc.name === "plan_cleanup") {

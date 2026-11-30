@@ -8,6 +8,7 @@
 // reply translated back, so callers see the same response shape either way. The return value is a fetch Response so
 // the callers' existing retry handling (429, 5xx, body parsing) keeps working.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { totalmem } from "node:os";
 import { slotModel, modelKey, type ModelConfig, type Slot } from "./config.ts";
 
@@ -34,6 +35,8 @@ export type ChatRequest = {
   reasoning?: boolean;
   // Which of the two models answers; careful when left out.
   slot?: Slot;
+  // Only read the prompt into the model's cache, writing nothing (Ollama).
+  prefill?: boolean;
 };
 
 function ready(m: ModelConfig | undefined): boolean {
@@ -179,7 +182,49 @@ function restartOllama(baseUrl: string): Promise<boolean> {
   return restarting;
 }
 
+// A local model answers one request at a time, so Ask in the window or on
+// Telegram used to wait behind the engine's sorting and drafting, minutes
+// at times. What the user waits on goes first: the engine's requests in
+// flight are stopped and asked again once nothing the user waits on is left.
+const userWaits = new AsyncLocalStorage<true>();
+export const whileUserWaits = <T>(f: () => Promise<T>): Promise<T> => userWaits.run(true, f);
+// Work started from there that nobody waits on, such as the engine planning.
+export const notWaiting = <T>(f: () => T): T => userWaits.exit(f);
+const YIELD = "the user is waiting";
+let waiting = 0;
+let clear: { promise: Promise<void>; resolve: () => void } | null = null;
+const inFlight = new Set<AbortController>();
+// The first message of the last request each local model read: while it is
+// the same, a request starting with it reuses the model's cache.
+const read = new Map<string, string>();
+export const lastRead = (model: string) => read.get(model);
+
 async function ollama(baseUrl: string, model: string, req: ChatRequest, signal?: AbortSignal): Promise<Response> {
+  if (userWaits.getStore()) {
+    waiting++;
+    for (const c of inFlight) c.abort(YIELD);
+    try {
+      return await ollamaOnce(baseUrl, model, req, signal);
+    } finally {
+      if (!--waiting && clear) (clear.resolve(), (clear = null));
+    }
+  }
+  for (;;) {
+    while (waiting) await (clear ??= Promise.withResolvers<void>()).promise;
+    if (signal?.aborted) throw new Error("Local model request was cancelled");
+    const mine = new AbortController();
+    inFlight.add(mine);
+    try {
+      return await ollamaOnce(baseUrl, model, req, signal ? AbortSignal.any([signal, mine.signal]) : mine.signal);
+    } catch (e) {
+      if (mine.signal.reason !== YIELD || signal?.aborted) throw e;
+    } finally {
+      inFlight.delete(mine);
+    }
+  }
+}
+
+async function ollamaOnce(baseUrl: string, model: string, req: ChatRequest, signal?: AbortSignal): Promise<Response> {
   const toolNames = new Map<string, string>();
   const messages = req.messages.map((m) => {
     if (m.role === "assistant" && m.tool_calls?.length) {
@@ -210,7 +255,7 @@ async function ollama(baseUrl: string, model: string, req: ChatRequest, signal?:
     options: {
       num_ctx: contextFor(req.slot ?? "careful", model),
       temperature: req.temperature,
-      num_predict: Math.max(req.max_tokens ?? 0, req.effort === "high" ? 4096 : 1024),
+      num_predict: req.prefill ? 1 : Math.max(req.max_tokens ?? 0, req.effort === "high" ? 4096 : 1024),
     },
   };
   const post = () =>
@@ -227,10 +272,11 @@ async function ollama(baseUrl: string, model: string, req: ChatRequest, signal?:
     }
   } catch {
     if (signal?.aborted) throw new Error("Local model request was cancelled");
-    if (await restartOllama(baseUrl)) return ollama(baseUrl, model, req, signal);
+    if (await restartOllama(baseUrl)) return ollamaOnce(baseUrl, model, req, signal);
     return new Response(JSON.stringify({ error: `Could not reach Ollama at ${baseUrl}. Is the Ollama app running?` }), { status: 503 });
   }
   if (!res.ok) return new Response(await res.text(), { status: res.status });
+  read.set(model, String(messages[0]?.content ?? ""));
   const data = (await res.json()) as {
     message?: { content?: string; thinking?: string; tool_calls?: { id?: string; function: { name: string; arguments: unknown } }[] };
     done_reason?: string;

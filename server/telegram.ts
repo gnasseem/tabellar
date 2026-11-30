@@ -20,7 +20,7 @@
 // in it are not fetched.
 
 import { randomBytes, randomInt } from "node:crypto";
-import { answer, options, undoAnswer } from "./answers.ts";
+import { answer, emailOfKey, options, replyInWords, undoAnswer } from "./answers.ts";
 import { askTabellar } from "./ask.ts";
 import { brief, briefSettings, type Brief, type NeedItem } from "./brief.ts";
 import { inLine } from "./choices.ts";
@@ -29,12 +29,33 @@ import { changes, db, type Change } from "./db.ts";
 import { kickEngine } from "./engine.ts";
 import { CHANNELS, inQuietHours, wallClock, type Hours, type Note } from "./notify.ts";
 import { displayName } from "./profile.ts";
+import { whileUserWaits } from "./llm.ts";
 import { userCalendar } from "./providers.ts";
 
 // Where Telegram is; `tabellar check` puts its own there.
 export const wire = { base: "https://api.telegram.org", elsewhere: "https://www.google.com/generate_204", plus: PLUS_URL, pollSeconds: 50, retryMs: [5_000, 15_000, 60_000, 300_000, 900_000] };
 
 const CODE_MS = 10 * 60_000;
+// The bot's menu, and the keyboard under the chat with the four that are used most.
+const COMMANDS = [
+  { command: "brief", description: "What needs you now" },
+  { command: "today", description: "Your calendar today" },
+  { command: "replies", description: "Replies waiting for your yes" },
+  { command: "waiting", description: "Who owes you an answer" },
+  { command: "pause", description: "Stop Tabellar doing anything" },
+  { command: "resume", description: "Let Tabellar work again" },
+  { command: "help", description: "What you can do here" },
+];
+const KEYS = { keyboard: [[{ text: "Brief" }, { text: "Today" }], [{ text: "Replies" }, { text: "Waiting" }]], is_persistent: true, resize_keyboard: true };
+const HELP = [
+  "Here is what you can do:",
+  "• Brief, Today, Replies, Waiting: the buttons below.",
+  "• Press an answer under a line to do it there. Undo takes it back.",
+  "• Reply to a message about an email, in your own words (\"tell her Thursday works\"), and Tabellar writes the answer for you to send.",
+  "• Write anything else to ask about your mail: \"what did Sam send this week?\", \"draft a note to Lee about the budget\".",
+  "• \"Remember ...\" keeps something for good. \"From now on ...\" makes an automation.",
+  "• /pause stops everything, /resume starts it again.",
+].join("\n");
 const QUOTE = 300; // the longest text shown in a list
 const FULL = 3_400; // and on its own
 const MOST = 4_000; // Telegram's limit is 4,096
@@ -171,7 +192,7 @@ export async function connect(userId: string, pasted: string): Promise<void> {
     me = await callWith(token, "getMe");
     // A bot with a webhook cannot be asked for its messages.
     await callWith(token, "deleteWebhook");
-    await callWith(token, "setMyCommands", { commands: [{ command: "brief", description: "What needs you now" }] });
+    await callWith(token, "setMyCommands", { commands: COMMANDS });
   } catch (e) {
     const code = (e as { code?: unknown }).code;
     if (typeof code === "number") throw fail(code === 401 || code === 404 ? "Telegram does not know that token. Copy it again from BotFather." : inWords(e), 502);
@@ -427,7 +448,7 @@ async function pair(s: State, m: Row): Promise<void> {
   const who = [m.from.first_name, m.from.last_name].filter(Boolean).join(" ") || String(m.from.username ?? "");
   await keep(s, { chat: m.chat.id, who, code: null, code_until: null });
   const me = await profileOf(s.user_id);
-  await say(s, `This is Tabellar. The Brief comes here at ${briefSettings(me?.brief).time}, and what needs you when it arrives. Write to ask about your mail, or send /brief.`);
+  await call(s, "sendMessage", { chat_id: s.chat, text: `This is Tabellar. The Brief comes here at ${briefSettings(me?.brief).time}, and what needs you when it arrives.\n\n${HELP}`, reply_markup: KEYS, link_preview_options: { is_disabled: true } });
 }
 
 async function press(s: State, q: Row): Promise<void> {
@@ -438,6 +459,12 @@ async function press(s: State, q: Row): Promise<void> {
   const line = s.messages.find((m) => m.id === q.message.message_id)?.lines[Number(at)];
   if (!line) return void (await tell("This is too old to answer here. Send /brief."));
   if (what === "read") return void (await tell(), await post(s, { title: "", head: "", lines: [{ ...line, full: true }], tail: "" }));
+  // Telegram shows the button working until it is answered. An answer that
+  // takes long (one that writes) lets go of it, and what was done is written
+  // into the message; one that failed is said in the chat.
+  let lettingGo = false;
+  const early = setTimeout(() => ((lettingGo = true), void tell()), 1_500);
+  let failed = false;
   // The same line in another message moves along.
   const key = line.key;
   const same = s.messages.flatMap((m) => m.lines).filter((l) => l.key === key && l.undo === line.undo);
@@ -458,9 +485,12 @@ async function press(s: State, q: Row): Promise<void> {
     }
   } catch (e) {
     words = (e as Error).message;
+    failed = true;
     if (what === "undo") set({ undo: null });
   }
-  await tell(words);
+  clearTimeout(early);
+  if (!lettingGo) await tell(words);
+  else if (failed) await say(s, words).catch(() => {});
   await redraw(s, (l) => same.includes(l));
   await keep(s, { messages: s.messages });
 }
@@ -482,10 +512,78 @@ async function onUpdate(u: Row): Promise<void> {
   if (!text) return void (await say(s, "Only text can be read here."));
   // Someone else's words are not the user's: what they ask for is not done.
   if (m.forward_origin || m.forward_date || m.via_bot) return void (await say(s, "Forwarded messages are not read here. Write it yourself."));
-  if (/^\/?brief$/i.test(text)) return sendBrief(s);
-  if (text.startsWith("/")) return void (await say(s, "Write to ask about your mail, or send /brief."));
+  const command = text.toLowerCase().replace(/^\//, "").replace(/@\w+$/, "");
+  if (command === "brief") return sendBrief(s);
+  if (command === "today") return post(s, await todayMessage(s.user_id));
+  if (command === "replies" || command === "drafts") return post(s, await repliesMessage(s.user_id));
+  if (command === "waiting") return post(s, await waitingMessage(s.user_id));
+  if (command === "pause" || command === "resume") {
+    await db.from("profiles").update({ engine_paused: command === "pause" }).eq("id", s.user_id);
+    return void (await say(s, command === "pause" ? "Paused. Nothing is sorted, drafted or sent until you send /resume." : "Tabellar is working again."));
+  }
+  if (command === "help" || command === "start") return void (await call(s, "sendMessage", { chat_id: s.chat, text: HELP, reply_markup: KEYS }));
+  if (text.startsWith("/")) return void (await say(s, HELP));
+  // A reply to a message about an email is what to answer it.
+  const to = (m.reply_to_message as Row | undefined)?.message_id;
+  const held = to ? s.messages.find((x) => x.id === to) : null;
   // Asked one after the other, with the buttons still answered meanwhile.
-  asking = asking.then(() => askFor(text)).catch((e) => console.error("[telegram] ask:", (e as Error).message));
+  asking = asking.then(() => (held ? answerIn(held, text) : askFor(text))).catch((e) => console.error("[telegram] ask:", (e as Error).message));
+}
+
+// The user's words to an email, written as a reply that waits for their yes.
+async function answerIn(held: Message, words: string): Promise<void> {
+  const s = await state();
+  if (!s?.chat) return;
+  const emails = [...new Set((await Promise.all(held.lines.map((l) => emailOfKey(s.user_id, l.was ?? l.key)))).filter((x): x is string => !!x))];
+  if (!emails.length) return askFor(words);
+  if (emails.length > 1) return void (await say(s, "That message is about several emails. Press Read on the one to answer, then reply to that one."));
+  const typing = () => void call(s, "sendChatAction", { chat_id: s.chat, action: "typing" }).catch(() => {});
+  typing();
+  const timer = setInterval(typing, 4_500);
+  try {
+    const key = await replyInWords(s.user_id, emails[0], words);
+    await inTurn(async () => post((await state())!, { title: "Your reply", head: "", lines: [{ key, who: "", text: "", about: "", full: true }], tail: "" }));
+  } catch (e) {
+    await say(s, (e as Error).message);
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+// Today's calendar, and the meetings that wait for a yes.
+async function todayMessage(userId: string): Promise<Omit<Message, "id">> {
+  const me = await profileOf(userId);
+  const tz = timeZone(me);
+  const b = await brief(userId, { all: true });
+  let head = "";
+  try {
+    const cal = await userCalendar(userId);
+    const left = 1440 - wallClock(tz).minute;
+    const events = cal ? await cal.calendar.events(cal.account, new Date(), new Date(Date.now() + left * 60_000), 20) : [];
+    head = events.length ? events.map((e) => `${e.allDay || !e.start ? "All day" : when(e.start, tz, false)}  ${clip(line1(e.title), 80)}`).join("\n") : cal ? "Nothing else on your calendar today." : "No calendar is connected.";
+  } catch (e) {
+    head = `The calendar could not be read: ${(e as Error).message}`;
+  }
+  const summaries = await summariesOf(b.needs.map((n) => n.email_id));
+  const lines = b.needs.filter((n) => n.kind === "meeting").map((n) => lineOf(n, tz, b.day, summaries));
+  return { title: "Today", head, lines, tail: "" };
+}
+
+const WRITTEN = new Set(["reply", "forward", "approve", "proof"]);
+async function repliesMessage(userId: string): Promise<Omit<Message, "id">> {
+  const me = await profileOf(userId);
+  const b = await brief(userId, { all: true });
+  const mine = b.needs.filter((n) => WRITTEN.has(n.kind)).slice(0, LINES);
+  const summaries = await summariesOf(mine.map((n) => n.email_id));
+  const left = b.needs.filter((n) => WRITTEN.has(n.kind)).length - mine.length;
+  return { title: mine.length ? `${mine.length + left} waiting for your yes` : "Nothing waits for your yes", head: "", lines: mine.map((n) => lineOf(n, timeZone(me), b.day, summaries)), tail: left ? `${left} more in Tabellar` : "" };
+}
+
+async function waitingMessage(userId: string): Promise<Omit<Message, "id">> {
+  const b = await brief(userId, { all: true });
+  const some = b.waiting.slice(0, LINES);
+  const left = b.waiting.length + b.waitingMore - some.length;
+  return { title: some.length ? `You wait on ${some.length + left}` : "Nobody owes you an answer", head: "", lines: some.map((w) => ({ key: w.key, who: w.who, text: line1(w.text), about: "" })), tail: left ? `${left} more in Tabellar` : "" };
 }
 
 // ── Ask ─────────────────────────────────────────────────────────────────────
@@ -582,7 +680,7 @@ export function listen(): void {
         if (!s.bot) {
           const me = (await callWith(token, "getMe")) as { username: string };
           await callWith(token, "deleteWebhook");
-          await callWith(token, "setMyCommands", { commands: [{ command: "brief", description: "What needs you now" }] });
+          await callWith(token, "setMyCommands", { commands: COMMANDS });
           await keep(s, { bot: me.username, ...makeCode() });
           problem = null;
           continue;
@@ -593,7 +691,7 @@ export function listen(): void {
         for (const u of updates) {
           if (mine.signal.aborted) return;
           await db.from("telegram").update({ next: u.update_id + 1 }).eq("user_id", s.user_id);
-          await inTurn(() => onUpdate(u)).catch((e) => console.error("[telegram] an update:", (e as Error).message));
+          await inTurn(() => whileUserWaits(() => onUpdate(u))).catch((e) => console.error("[telegram] an update:", (e as Error).message));
         }
       } catch (e) {
         if (mine.signal.aborted) return;

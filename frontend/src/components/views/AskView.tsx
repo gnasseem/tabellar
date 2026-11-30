@@ -151,6 +151,18 @@ export default function AskView() {
     textareaRef.current?.focus();
   }, [openId]);
 
+  // A local model reads Ask's prompt while the question is being typed.
+  useEffect(() => {
+    void (async () => {
+      const { data } = await supabase.auth.getSession();
+      await fetch("/api/chat/warm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token}` },
+        body: JSON.stringify({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+      }).catch(() => {});
+    })();
+  }, []);
+
   const save = async (id: string | null, msgs: Message[], title: string): Promise<string | null> => {
     const at = new Date().toISOString();
     if (id) {
