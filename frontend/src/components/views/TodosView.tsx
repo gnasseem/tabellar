@@ -4,7 +4,7 @@ import { createClient } from "@/lib/db";
 import { isTypingTarget } from "@/lib/shortcuts";
 import { useApp } from "../AppShell";
 import { ReaderById } from "../EmailDetail";
-import { Empty, SkeletonRows, Tick, ViewBar, VirtualList, useSizes } from "../ui";
+import { Empty, SkeletonRows, Tick, TodoLink, ViewBar, VirtualList, useSizes } from "../ui";
 import { NotThis } from "../NotThis";
 
 // Todos: a plain checklist, grouped by when each is due. A todo Tabellar
@@ -13,10 +13,10 @@ import { NotThis } from "../NotThis";
 // named on hover and opens from the row.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-type Todo = { id: string; text: string; is_completed: boolean; source: string; created_at: string; email_id: string | null; due: string | null };
-type Proposal = { id: string; hash: string; text: string; due: string | null; email_id: string | null; created_at: string };
+type Todo = { id: string; text: string; is_completed: boolean; source: string; created_at: string; email_id: string | null; due: string | null; link?: string | null };
+type Proposal = { id: string; hash: string; text: string; due: string | null; link?: string | null; email_id: string | null; created_at: string };
 type Source = { sender: string; subject: string };
-type Row = { key: string; text: string; due: string | null; emailId: string | null; created: string; todo?: Todo; proposal?: Proposal };
+type Row = { key: string; text: string; due: string | null; link?: string | null; emailId: string | null; created: string; todo?: Todo; proposal?: Proposal };
 type Head = { head: true; key: Group; name: string };
 type Group = "today" | "week" | "later" | "done";
 
@@ -81,7 +81,7 @@ export default function TodosView() {
     // A proposal for a todo that is already on the list is not shown twice.
     const have = new Set(list.map((x) => `${x.email_id}:${x.text.toLowerCase()}`));
     const waiting = ((p.data || []) as any[])
-      .map((r) => ({ id: r.id, hash: r.hash || "", text: String(r.detail?.text || ""), due: r.detail?.due ?? null, email_id: r.email_id, created_at: r.created_at }))
+      .map((r) => ({ id: r.id, hash: r.hash || "", text: String(r.detail?.text || ""), due: r.detail?.due ?? null, link: r.detail?.link ?? null, email_id: r.email_id, created_at: r.created_at }))
       .filter((r) => r.text && !have.has(`${r.email_id}:${r.text.toLowerCase()}`));
     setTodos(list);
     setProposals(waiting);
@@ -103,8 +103,8 @@ export default function TodosView() {
 
   const items = useMemo(() => {
     const rows: Row[] = [
-      ...proposals.map((p) => ({ key: `p:${p.id}`, text: p.text, due: p.due, emailId: p.email_id, created: p.created_at, proposal: p })),
-      ...(todos || []).map((t) => ({ key: t.id, text: t.text, due: t.due, emailId: t.email_id, created: t.created_at, todo: t })),
+      ...proposals.map((p) => ({ key: `p:${p.id}`, text: p.text, due: p.due, link: p.link, emailId: p.email_id, created: p.created_at, proposal: p })),
+      ...(todos || []).map((t) => ({ key: t.id, text: t.text, due: t.due, link: t.link, emailId: t.email_id, created: t.created_at, todo: t })),
     ].filter((r) => {
       const s = r.emailId ? sources.get(r.emailId) : undefined;
       return !q || `${r.text} ${s?.sender || ""} ${s?.subject || ""}`.toLowerCase().includes(q);
@@ -258,6 +258,7 @@ export default function TodosView() {
             Add
           </button>
         )}
+        {item.link && !done && <TodoLink href={item.link} className="max-w-[220px] flex-none" />}
         {item.due && !done && <span className={`w-[72px] flex-none text-right text-xs ${item.due < today ? "font-medium text-ink2" : "text-ink3"}`}>{dueLabel(item.due, today)}</span>}
       </div>
     );

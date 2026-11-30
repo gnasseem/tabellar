@@ -113,6 +113,7 @@ const SCHEMA: Record<string, { cols: Record<string, string>; unique?: string[][]
       id: "uuid pk =uuid", user_id: "uuid !", email_id: "uuid >emails:null", text: "text !",
       is_completed: "bool ! =false", source: 'text ="manual"', created_at: "time ! =now",
       due: "text", // "YYYY-MM-DD", when the email gave a day
+      link: "text", // the link the email's request goes with (a form to fill in)
     },
   },
   scheduled_emails: {

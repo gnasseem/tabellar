@@ -349,7 +349,7 @@ export const planNew = serial(async (userId: string): Promise<void> => {
     // Todo.
     if (wantsTodo && !asked) {
       const due = dueOf(todo.quote, timezone, new Date(email.received_at));
-      await run({ kind: "todo", emailId: email.id, summary: `Todo: ${todo.label}`, detail: { text: String(todo.label).trim(), ...(due ? { due } : {}) } });
+      await run({ kind: "todo", emailId: email.id, summary: `Todo: ${todo.label}`, detail: { text: String(todo.label).trim(), ...(due ? { due } : {}), ...(todo.link ? { link: String(todo.link) } : {}) } });
     }
 
     // Not when the reply asks the user about it: saying yes there puts it on the

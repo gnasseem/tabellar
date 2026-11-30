@@ -1046,6 +1046,21 @@ ok("a todo needs a person's ask, quoted from the email, and never comes from cal
   for (const c of ["promotions", "updates"]) assert.equal(rules.todoOf([todo], lease, c), null, c);
   assert.equal(rules.todoOf([todo], { ...lease, is_calendar: true }, "important"), null, "calendar mail");
 });
+ok("a todo's sentence is found across a link in it, and carries that link, unwrapped from URL Defense", () => {
+  const wrapped = "https://urldefense.proofpoint.com/v2/url?u=https-3A__forms.cloud.microsoft_e_9gD8jiJKsT&d=DwIDaQ&c=x&e= ";
+  const form = { subject: "Welcome Days", body_text: `Dear students,\n\nWe kindly ask you to complete*this form* \n<${wrapped}>*before \nSunday 6th December.*\n\nKind regards,\n<https://example.org/>` };
+  const quote = "We kindly ask you to complete this form before Sunday 6th December.";
+  assert.ok(rules.quoted(quote, form.body_text));
+  assert.equal(rules.linkOf(quote, form.body_text), "https://forms.cloud.microsoft/e/9gD8jiJKsT");
+  const [made] = rules.checkActions([{ action: "add_todo", label: "Complete the Welcome Days form", quote }], form, "action-required", TZ, NOW);
+  assert.equal(made.link, "https://forms.cloud.microsoft/e/9gD8jiJKsT");
+  assert.equal(rules.linkOf("could you sign the renewal and send it back", "Hi, could you sign the renewal and send it back? Dana"), null, "no link");
+});
+ok("a range of days names both, so a summary keeps its first day", () => {
+  const text = "Welcome Days | 18th-22nd January 2027\nThey take place from *18th to 22nd January 2027*, between Monday 18th and Friday 22nd of January.";
+  assert.equal(rules.wording("Welcome Days run from January 18th to 22nd, 2027.", text, TZ, NOW), "Welcome Days run from January 18th to 22nd, 2027.");
+  assert.deepEqual(rules.daysIn("January 4-6", { y: 2026, m: 11, d: 23, dow: 1 }).map((d) => d.d), [4, 6]);
+});
 ok("a todo is due on the day its sentence names after by, before or due, and on no day otherwise", () => {
   assert.equal(rules.dueOf("could you sign the renewal and send it back by December 15?", TZ, NOW), "2026-12-15");
   assert.equal(rules.dueOf("Please submit the form before Friday.", TZ, NOW), "2026-11-27");

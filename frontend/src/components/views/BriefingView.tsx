@@ -9,7 +9,7 @@ import { confirmLevel } from "../Sidebar";
 import { ReaderById } from "../EmailDetail";
 import { MeetingPrep, useUpNext } from "../Prep";
 import { PersonaCard, usePersona } from "../HowYouWork";
-import { SkeletonRows, clock, initials, shortWhen } from "../ui";
+import { SkeletonRows, TodoLink, clock, initials, shortWhen } from "../ui";
 
 // The Brief: where the window opens. On the left, the decisions: each says who
 // it is from, what their email says, and the one thing to decide, with its
@@ -21,7 +21,7 @@ import { SkeletonRows, clock, initials, shortWhen } from "../ui";
 type Answer = { pick: string; label: string; sends?: string };
 type Answerable = { key: string; who: string; text: string; email_id: string | null; to: string; shows: string; options: Answer[] };
 type Kind = "reply" | "forward" | "approve" | "meeting" | "todo" | "question" | "back" | "read" | "asks" | "proof";
-type Need = Answerable & { kind: Kind; about: string; subject: string; id: string; start?: string; due?: string };
+type Need = Answerable & { kind: Kind; about: string; subject: string; id: string; start?: string; due?: string; link?: string };
 type Waiting = Answerable & { kind: "wait"; address: string; subject: string; sent_at: string };
 type Line = Need | Waiting;
 type Handled = { email_id: string; who: string; subject: string; what: string; kind: string; at: string };
@@ -409,8 +409,9 @@ export default function BriefingView() {
     const slots: Slot[] = [
       ...(events ?? []).map((e) => ({ id: e.id, start: e.start, end: e.end, title: e.title, who: e.attendees.join(", "), allDay: e.allDay, link: e.htmlLink, people: e.people })),
       ...toConfirm.map((m) => ({ id: m.key, start: m.start!, end: m.start!, title: m.text.replace(/^Put "|" on your calendar\?$/g, ""), who: m.who, allDay: false, link: null, confirm: m })),
-    ].sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.start.localeCompare(b.start));
-    const nowAt = slots.findIndex((s) => !s.allDay && new Date(s.end).getTime() > Date.now());
+    ].sort((a, b) => Number(b.allDay) - Number(a.allDay) || new Date(a.start).getTime() - new Date(b.start).getTime());
+    // Now sits below what has begun, so an event under way is above the line.
+    const nowAt = slots.findIndex((s) => !s.allDay && new Date(s.start).getTime() > Date.now());
     const nowLine = (
       <li key="now" aria-label="Now" className="relative flex h-5 items-center pl-[60px]">
         <span className="absolute left-[54px] h-[9px] w-[9px] rounded-full bg-wax" />
@@ -426,19 +427,20 @@ export default function BriefingView() {
         <span aria-hidden className="absolute bottom-2 left-[58px] top-2 w-px bg-line-soft" />
         {slots.map((s, i) => {
           const over = !s.allDay && new Date(s.end).getTime() < Date.now() && !s.confirm;
-          const next = upNext === s.id;
+          const current = !s.allDay && !s.confirm && new Date(s.start).getTime() <= Date.now() && !over;
+          const next = upNext === s.id || current;
           const row = (
             <>
               <span className={`w-[48px] flex-none pt-[1px] text-right text-[12px] tabular-nums ${next ? "font-semibold text-wax-ink" : over ? "text-ink4" : "text-ink3"}`}>{s.allDay ? "All day" : clock(s.start)}</span>
               <span aria-hidden className={`relative z-[1] mt-[5px] h-[7px] w-[7px] flex-none rounded-full ${s.confirm ? "border border-wax bg-canvas" : next ? "bg-wax" : over ? "bg-line" : "bg-ink3"}`} />
               <span className="min-w-0 flex-1">
                 <span className={`block truncate text-[13.5px] leading-snug ${over ? "text-ink3" : "font-medium text-ink"}`}>{s.title}</span>
-                <span className="block truncate text-[12px] text-ink3">{s.confirm ? `From ${s.who}, not on your calendar yet` : [s.allDay ? "" : `until ${clock(s.end)}`, s.who].filter(Boolean).join(", ")}</span>
+                <span className="block truncate text-[12px] text-ink3">{s.confirm ? `From ${s.who}, not on your calendar yet` : [s.allDay ? "" : `${current ? "Now, until" : "until"} ${clock(s.end)}`, s.who].filter(Boolean).join(", ")}</span>
               </span>
             </>
           );
           return [
-            i === nowAt && nowAt > 0 ? nowLine : null,
+            i === nowAt ? nowLine : null,
             <li key={s.id} className="rounded-[10px]">
               {s.link ? (
                 <a className="flex items-start gap-2.5 rounded-[10px] px-1 py-2 transition-colors duration-150 hover:bg-hover" href={s.link} target="_blank" rel="noopener noreferrer">
@@ -622,6 +624,7 @@ export default function BriefingView() {
                             </button>
                             <span className="min-w-0 flex-1">
                               <span className="block text-[13.5px] leading-snug text-ink">{t.text}</span>
+                              {t.link && <TodoLink href={t.link} />}
                               <span className={`block text-[12px] ${overdue ? "text-wax-ink" : "text-ink3"}`}>{[overdue ? "Overdue" : "Due today", t.who !== "Todo" ? t.who : ""].filter(Boolean).join(", ")}</span>
                             </span>
                             <span className="flex flex-none gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">

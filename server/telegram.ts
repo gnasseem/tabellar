@@ -350,7 +350,7 @@ async function summariesOf(ids: (string | null)[]): Promise<Map<string, string>>
 function lineOf(n: NeedItem, tz: string, today: string, summaries: Map<string, string>): Line {
   const who = n.who === "Todo" || n.who === "Tabellar" ? "" : n.who;
   const said = n.about || summaries.get(String(n.email_id)) || "";
-  const decision = n.kind === "question" ? n.shows.split("\n")[0] : n.kind === "meeting" && n.start ? `${n.text} ${when(n.start, tz)}` : n.kind === "todo" ? `${n.text}${n.due && n.due < today ? ", overdue" : ", due today"}` : n.text;
+  const decision = n.kind === "question" ? n.shows.split("\n")[0] : n.kind === "meeting" && n.start ? `${n.text} ${when(n.start, tz)}` : n.kind === "todo" ? `${n.text}${n.due && n.due < today ? ", overdue" : ", due today"}${n.link ? `\n${n.link}` : ""}` : n.text;
   return said ? { key: n.key, who, text: line1(said), about: line1(decision) } : { key: n.key, who, text: line1(decision), about: n.subject ? line1(n.subject) : "" };
 }
 

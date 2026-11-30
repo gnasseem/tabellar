@@ -8,7 +8,7 @@ import { WEEKDAYS, userCalendar } from "./providers.ts";
 import { parseWallClock, wallClockToUtc } from "./agentExecute.ts";
 import { chatCompletion, isLocalModel, lastRead, modelFailure, modelTimeoutMs, requireModel, type ChatRequest } from "./llm.ts";
 import { slotModel, type Slot } from "./config.ts";
-import { checkActions, wording } from "./rules.ts";
+import { checkActions, readableLinks, wording } from "./rules.ts";
 import { realAttendees } from "./senders.ts";
 
 const PROMPTS = {
@@ -21,7 +21,7 @@ category, exactly one:
 - action-required: a person (writer "person") is waiting on the user to do something concrete with a clear finish line: answer, approve, sign, pay, schedule, RSVP, review, submit. A direct question from a person belongs here.
 - important: a person wrote and it is worth reading, but nothing is needed now: status from a colleague, a personal note, an FYI from a contact. Not a safe default.
 - promotions: marketing or broadcast content sent to many people: campaigns, sales, newsletters, digests, event announcements.
-- updates: system mail that is not marketing: receipts, orders and shipping, bank and security alerts, payment and account notices, password resets, reminders, statements, app notifications. System mail is updates even when it asks the user to do something.
+- updates: system mail that is not marketing: receipts, orders and shipping, bank and security alerts, payment and account notices, password resets, reminders, statements, app notifications. System mail is updates even when it asks the user to do something, but a form, registration or document that the user's school or employer requires of them by a deadline is action-required, even when it is sent to everyone there.
 High stakes are never updates or promotions, whoever sends them: a job offer, an interview or assessment to schedule or complete, an application decision, onboarding or a contract to sign (also from systems such as Greenhouse, Workday or Lever); admission, financial aid or a scholarship; a legal notice or lease; a medical appointment or result; a loan decision. Action-required only when the user must act (accept, book, complete, sign); a rejection, an application received or another status update is important.
 An unsubscribe link alone does not make mail promotions.
 
@@ -30,7 +30,7 @@ urgency, exactly one: critical (act today), high (within 1 to 3 days: an offer o
 summary: one sentence, two at most, that leads with the most important fact: an amount, a deadline, the decision or the ask. Name the sender only if a person. No filler such as "This email informs you".`,
   process_email_actions: `actions: what the user would do about it. Most email needs nothing: [] unless a rule below clearly applies. At most one of each kind.
 - {"action": "reply", "label": "Reply to John about the Q3 review"}: only when a real person asked the user something or is waiting on their answer.
-- {"action": "add_todo", "label": "Sign the lease renewal for Dana by Friday", "quote": "the sentence that asks for it, copied word for word"}: only when someone the user deals with asks them personally to sign, pay what they owe, submit, send, prepare or fix something. Never for marketing or broadcast calls to action (register, sign up, apply, attend, nominate, buy), offers the user may take or leave, receipts, notifications, or things that happen on their own. The label names the task, the person when relevant, and a deadline only in the email's own words ("by Friday"), never worked out into a date.
+- {"action": "add_todo", "label": "Sign the lease renewal for Dana by Friday", "quote": "the sentence that asks for it, copied word for word"}: only when someone the user deals with asks them to sign, pay what they owe, fill in, submit, send, prepare or fix something. That includes a form, registration or document that the user's school, employer or a programme they are in asks of them by a deadline, even when it goes to everyone in it. Never for marketing calls to action (sign up, apply, attend, nominate, buy), offers the user may take or leave, receipts, notifications, or things that happen on their own. The label names the task, the person when relevant, and a deadline only in the email's own words ("by Friday"), never worked out into a date.
 - {"action": "schedule_meeting", "label": "Call with Priya", "text": "what it is about", "quote": "the sentence that gives the meeting's time, or else the one that proposes it, word for word", "meetingDetails": {"title": "Call with Priya", "date": "YYYY-MM-DD resolved against today, or null when no day is named", "time": "the start time as written, e.g. 4:30pm, or null", "timezone": "as written next to the time, e.g. EST, or null", "duration": minutes or null, "location": "link or address, or null"}}: only when the email arranges or proposes a meeting, call, interview or appointment with the user, not an event advertised to many. Never supply a time or timezone the email does not state.`,
   // Over 1,100 tokens on purpose: a local model with a sliding window reuses
   // the work on a fixed start of that length, and starts over on a shorter one.
@@ -588,7 +588,7 @@ export async function processFullEmail(
 }> {
   // The day it was sent is here and not in the prompt, which stays the same
   // for every email so a local model can reuse its work on it.
-  const emailText = `Subject: ${subject}\nFrom: ${sender}\nSent: ${dateContextFor(timezone, sent)}\n\n${body.slice(0, actions ? BODY_CHARS : SUMMARY_BODY_CHARS)}`;
+  const emailText = `Subject: ${subject}\nFrom: ${sender}\nSent: ${dateContextFor(timezone, sent)}\n\n${readableLinks(body).slice(0, actions ? BODY_CHARS : SUMMARY_BODY_CHARS)}`;
 
   const { context: signalContext, definiteCategory } = signals
     ? buildSignalContext(signals)

@@ -69,6 +69,7 @@ export type NeedItem = Options & {
   id: string; // the draft, action, meeting, todo or question
   start?: string; // a meeting's start
   due?: string; // a todo's day, YYYY-MM-DD
+  link?: string; // a todo's link, the form or page it is done on
 };
 
 export type WaitingItem = Options & { key: string; email_id: string; thread_id: string; who: string; address: string; text: string; subject: string; sent_at: string };
@@ -118,7 +119,7 @@ export async function brief(userId: string, { all: every = false } = {}): Promis
     db.from("draft_emails").select("id, email_id, subject, to_addresses, forward, created_at").eq("user_id", userId).or("email_id.not.is.null,forward.not.is.null").order("created_at", { ascending: false }).limit(200),
     db.from("action_log").select("id, kind, email_id, summary, detail, hash, created_at").eq("user_id", userId).eq("status", "proposed").or("kind.neq.label,source.eq.automation").order("created_at", { ascending: false }).limit(200),
     db.from("meetings").select("id, email_id, title, start_time, as_written").eq("user_id", userId).eq("status", "proposed").order("start_time", { ascending: true }).limit(100),
-    db.from("todos").select("id, email_id, text, due").eq("user_id", userId).eq("is_completed", false).not("due", "is", null).lte("due", today).limit(200),
+    db.from("todos").select("id, email_id, text, due, link").eq("user_id", userId).eq("is_completed", false).not("due", "is", null).lte("due", today).limit(200),
     db.from("questions").select("id, text, email_id").eq("user_id", userId).eq("status", "open").order("created_at", { ascending: true }),
     db
       .from("emails")
@@ -211,7 +212,7 @@ export async function brief(userId: string, { all: every = false } = {}): Promis
   }
   for (const t of (todos.data ?? []) as Row[]) {
     const due = String(t.due);
-    all.push({ key: `todo:${t.id}`, kind: "todo", who: whoOf(t.email_id) || "Todo", text: String(t.text), ...of(t.email_id), email_id: (t.email_id as string) ?? null, id: String(t.id), due, rank: due < today ? 0 : 5, at: due });
+    all.push({ key: `todo:${t.id}`, kind: "todo", who: whoOf(t.email_id) || "Todo", text: String(t.text), ...of(t.email_id), email_id: (t.email_id as string) ?? null, id: String(t.id), due, ...(t.link ? { link: String(t.link) } : {}), rank: due < today ? 0 : 5, at: due });
   }
   // Each open question on a line of its own, beside the email it came from.
   for (const q of (questions.data ?? []) as Row[]) {

@@ -29,10 +29,63 @@ const squash = (s: unknown) => String(s ?? "").toLowerCase().normalize("NFKD").r
 
 const textOf = (m: Mail) => `${m.subject ?? ""}\n${m.body_text || m.snippet || ""}`;
 
+// A link written out in an email, in angle brackets or not.
+const LINK = /<?https?:\/\/[^\s<>"]+>?/g;
+
+// The address a link opens. Proofpoint's URL Defense wraps every link in mail
+// to some organisations; the address it wraps is the one the user means.
+export function unwrapLink(url: string): string {
+  const u = url.replace(/^<|>$/g, "").replace(/[.,;:)\]]+$/, "");
+  const v2 = u.match(/^https:\/\/urldefense\.proofpoint\.com\/v2\/url\?u=([^&]+)/);
+  const v3 = u.match(/^https:\/\/urldefense\.com\/v3\/__(.+?)__;/);
+  try {
+    if (v2) return decodeURIComponent(v2[1].replace(/-/g, "%").replace(/_/g, "/"));
+  } catch {
+    return u;
+  }
+  return v3 ? v3[1] : u;
+}
+
+// The text with wrapped links unwrapped: a URL Defense link is some 300
+// characters of what the model would otherwise read.
+export const readableLinks = (text: string) => text.replace(LINK, (m) => (/urldefense/.test(m) ? unwrapLink(m) : m));
+
+// The letters and digits of `text`, links left out, with where each came
+// from, so a quote that runs across a link is still found and placed.
+function letters(text: string): { s: string; at: number[] } {
+  const links = [...text.matchAll(LINK)].map((m) => [m.index!, m.index! + m[0].length]);
+  let s = "";
+  const at: number[] = [];
+  let i = 0;
+  for (const c of text) {
+    const inLink = links.some(([a, b]) => i >= a && i < b);
+    if (!inLink) for (const x of squash(c)) (s += x), at.push(i);
+    i += c.length;
+  }
+  return { s, at };
+}
+
 // Is `quote` in `text`, word for word? Short quotes prove nothing.
 export function quoted(quote: unknown, text: string): boolean {
-  const q = squash(quote);
-  return q.length >= 12 && squash(text).includes(q);
+  const q = squash(String(quote ?? "").replace(LINK, " "));
+  return q.length >= 12 && letters(text).s.includes(q);
+}
+
+// The link a quoted request goes with: the first one inside the sentence or
+// just after it ("fill in this form <link> by Friday", "the form: <link>").
+export function linkOf(quote: unknown, text: string): string | null {
+  const q = squash(String(quote ?? "").replace(LINK, " "));
+  const { s, at } = letters(text);
+  const i = q.length >= 12 ? s.indexOf(q) : -1;
+  if (i < 0) return null;
+  const from = at[i];
+  const to = at[i + q.length - 1] + 150;
+  for (const m of text.matchAll(LINK)) {
+    if (m.index! < from || m.index! > to) continue;
+    const link = unwrapLink(m[0]);
+    if (/^https?:\/\//.test(link)) return link;
+  }
+  return null;
 }
 
 // Categories a todo may come from; promotions and updates are mail nobody asks the user anything in.
@@ -140,6 +193,17 @@ export function daysIn(s: string, today: Day & { dow: number }): Day[] {
   // A number with minutes or am or pm after it is a time, not a day.
   const NOT_TIME = "(?![:.h]\\d|\\s*[ap]\\.?\\s*m\\b)";
   take(/\b(20\d\d)-(\d\d)-(\d\d)\b/g, (m) => ({ y: Number(m[1]), m: Number(m[2]), d: Number(m[3]) }));
+  // A range names both its days: "18th to 22nd January", "January 18-22".
+  const TO = "\\s*(?:-|–|—|to|through|until)\\s*";
+  const WEEKDAY = "(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day\\s+)?";
+  take(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?(?:${TO}|\\s+and\\s+)(?:the\\s+)?${WEEKDAY}(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH}\\b\\.?(?:,?\\s+(20\\d\\d)\\b)?`, "gi"), (m) => {
+    add(named(m[3], m[1], m[4]));
+    return named(m[3], m[2], m[4]);
+  });
+  take(new RegExp(`\\b${MONTH}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?${TO}(\\d{1,2})(?:st|nd|rd|th)?\\b${NOT_TIME}(?:,?\\s+(20\\d\\d)\\b)?`, "gi"), (m) => {
+    add(named(m[1], m[2], m[4]));
+    return named(m[1], m[3], m[4]);
+  });
   take(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH}\\b\\.?(?:,?\\s+(20\\d\\d)\\b)?`, "gi"), (m) => named(m[2], m[1], m[3]));
   take(new RegExp(`\\b${MONTH}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b${NOT_TIME}(?:,?\\s+(20\\d\\d)\\b)?`, "gi"), (m) => named(m[1], m[2], m[3]));
   // A weekday beside its date ("Friday, Nov 27") says the same day twice.
@@ -331,7 +395,7 @@ export function checkActions(actions: unknown, m: Mail & { is_calendar?: boolean
   const out: Action[] = [];
   for (const a of list) {
     if (a.action === "reply" && !out.some((x) => x.action === "reply")) out.push(a);
-    else if (a.action === "add_todo" && a === todo) out.push({ action: "add_todo", label: wording(String(a.label).trim(), textOf(m), userTz, sent), quote: a.quote });
+    else if (a.action === "add_todo" && a === todo) out.push({ action: "add_todo", label: wording(String(a.label).trim(), textOf(m), userTz, sent), quote: a.quote, link: linkOf(a.quote, textOf(m)) ?? undefined });
     else if (a.action === "schedule_meeting" && !m.is_calendar && !out.some((x) => x.action === "schedule_meeting")) {
       const mt = meetingOf(a, m, userTz, sent);
       out.push({ action: "schedule_meeting", label: a.label, text: a.text, quote: mt.quote ?? undefined, meetingDetails: { ...(a.meetingDetails as object), ...mt } });

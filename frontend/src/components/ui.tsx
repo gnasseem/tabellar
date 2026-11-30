@@ -188,6 +188,22 @@ export function Menu<T extends string>({ label, value, onChange, options, align 
   );
 }
 
+// The page a todo is done on (a form to fill in), named by its site.
+export function TodoLink({ href, className = "" }: { href: string; className?: string }) {
+  let site = href;
+  try {
+    site = new URL(href).hostname.replace(/^www\./, "");
+  } catch {
+    // Shown as written.
+  }
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" title={href} onClick={(e) => e.stopPropagation()} className={`inline-flex max-w-full items-center gap-1 text-[12px] font-medium text-ink2 hover:text-ink hover:underline ${className}`}>
+      <span className="truncate">Open {site}</span>
+      <Icon name="open_in_new" size={12} className="flex-none" />
+    </a>
+  );
+}
+
 export function Empty({ icon, title, children }: { icon?: string; title: string; children?: ReactNode }) {
   return (
     <div className="empty">

@@ -188,7 +188,7 @@ async function execute(userId: string, p: Planned, actionId: string): Promise<Re
   if (p.kind === "todo") {
     const { data, error } = await db
       .from("todos")
-      .insert({ user_id: userId, text: d.text, due: d.due ?? null, email_id: p.emailId, source: "tabellar" })
+      .insert({ user_id: userId, text: d.text, due: d.due ?? null, link: d.link ?? null, email_id: p.emailId, source: "tabellar" })
       .select("id")
       .single();
     if (error) throw new Error(error.message);
