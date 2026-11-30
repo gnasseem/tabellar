@@ -1,5 +1,5 @@
-// The three pages of the Tabellar+ service: what it is and paying, after paying, and the
-// plain one. Colours are the app's.
+// The pages of the Tabellar+ service: what it is and paying, after paying, a
+// code given to a friend, the dashboard, and the plain one. Colours are the app's.
 
 const STYLE = `:root{--bg:#fff;--ink:#23211f;--ink2:#57534f;--line:#e6e3df;--wax:#a33a24}
 @media(prefers-color-scheme:dark){:root{--bg:#1d1b1a;--ink:#efece8;--ink2:#b9b4ae;--line:#3a3735;--wax:#e58a72}}
@@ -8,7 +8,7 @@ h1{color:var(--ink);font-size:1.9rem;line-height:1.2;margin:0 0 .75rem}h2{color:
 .plans{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));margin:2rem 0}.plan{border:1px solid var(--line);border-radius:14px;padding:1.25rem}.price{color:var(--ink);font-size:1.5rem;font-weight:650}
 button,.go{display:inline-block;font:inherit;font-weight:600;border:0;border-radius:10px;padding:.6rem 1.1rem;background:var(--wax);color:var(--bg);cursor:pointer;text-decoration:none}button:disabled{opacity:.5;cursor:default}
 form{display:flex;flex-wrap:wrap;gap:.5rem;margin:.75rem 0 0}input{font:inherit;flex:1;min-width:12rem;padding:.55rem .75rem;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);text-transform:uppercase}
-table{width:100%;border-collapse:collapse;font-size:.9rem}td{padding:.45rem .5rem .45rem 0;border-bottom:1px solid var(--line);vertical-align:middle}td:last-child{text-align:right}button.small{padding:.3rem .7rem;font-size:.85rem;margin-left:.5rem}select{font:inherit;padding:.55rem .75rem;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}input[type=number]{text-transform:none;min-width:7rem;flex:0 1 9rem}form.make{align-items:flex-end}form.make label{display:flex;flex-direction:column;gap:.25rem;font-size:.8rem;flex:1 1 7rem}form.make input,form.make select{flex:none;min-width:0;width:100%}#made p{display:flex;align-items:center;gap:.5rem}#made code{flex:1}
+table{width:100%;border-collapse:collapse;font-size:.9rem}td{padding:.45rem .5rem .45rem 0;border-bottom:1px solid var(--line);vertical-align:middle}td:last-child{text-align:right}button.small{padding:.3rem .7rem;font-size:.85rem;margin-left:.5rem}select{font:inherit;padding:.55rem .75rem;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}input[type=number]{text-transform:none;min-width:7rem;flex:0 1 9rem}form.make{align-items:flex-end}form.make label{display:flex;flex-direction:column;gap:.25rem;font-size:.8rem;flex:1 1 7rem}form.make input,form.make select{flex:none;min-width:0;width:100%;text-transform:none}.row{display:flex;align-items:center;gap:.5rem}.row code{flex:1}
 code{display:block;padding:.75rem;border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere;color:var(--ink);user-select:all}.small{font-size:.875rem}`;
 
 export function page(title: string, body: string): string {
@@ -31,20 +31,13 @@ export function checkoutPage(o: { full: boolean; token: string; sandbox: boolean
 <div class="plan"><h2>Tabellar++</h2><p>Everything in Tabellar+, on a server of your own that works with your computer off, opened from any browser with a passkey. For Outlook, iCloud, Fastmail, Yahoo, and Gmail with an app password.</p>${buy("Tabellar++", "plusplus", o.plusplus, o.full)}</div>
 </div>
 <div class="plan"><h2>Have a code?</h2><p>${selling ? "A code from a friend gives you either plan for free." : "Enter it here and your plan starts."}</p>
-<form id="redeem"><input id="gift" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" aria-label="Your code"><button>Use it</button></form><p id="said" class="small" role="status"></p></div>
+<form id="redeem"><input id="gift" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" aria-label="Your code"><button>Use it</button></form></div>
 <script>
-const form = document.getElementById("redeem"), gift = document.getElementById("gift"), said = document.getElementById("said");
+const form = document.getElementById("redeem"), gift = document.getElementById("gift");
 gift.value = decodeURIComponent(location.hash.slice(1));
-form.onsubmit = async (e) => {
+form.onsubmit = (e) => {
   e.preventDefault();
-  const b = form.querySelector("button");
-  b.disabled = true;
-  said.textContent = "One moment. A Tabellar++ server takes a minute.";
-  const r = await fetch("/api/redeem", { method: "POST", body: JSON.stringify({ code: gift.value }) }).catch(() => null);
-  const d = r ? await r.json().catch(() => ({})) : {};
-  if (r && r.ok && d.code) return void (location.href = "/start#" + d.code);
-  said.textContent = d.error || "That did not work. Try again in a minute.";
-  b.disabled = false;
+  if (gift.value.trim()) location.href = "/g/" + encodeURIComponent(gift.value.trim());
 };
 </script>
 <p class="small">Tabellar++ keeps your mail on a server we look after, backed up weekly, each backup kept 4 weeks; your sign-ins there are encrypted. We do not read your mail, but nothing technical would stop whoever looks after that server. When you leave, the server stays 30 days so you can move out, then it is deleted, and its backups within 4 weeks.</p>
@@ -71,6 +64,45 @@ ${o.pick ? `document.querySelector('[data-plan="${o.pick}"]')?.click();` : ""}
 </script>`
     : ""
 }`,
+  );
+}
+
+const INSTALL = "curl -fsSL https://gnasseem.github.io/tabellar/install.sh";
+
+// A code given to a friend. Tabellar+ is installed with the code in the one
+// line, so Tabellar starts with the AI on; nothing here spends it. Tabellar++
+// is made when they press Start, then they go to their server to make a passkey.
+export function giftPage(nonce: string, g: { plan: "plus" | "plusplus"; code: string; used: boolean } | undefined): string {
+  const copy = `<script nonce="${nonce}">for (const b of document.querySelectorAll("[data-copy]")) b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => (b.textContent = "Copied"));</script>`;
+  if (!g) return page("Tabellar+", `<h1>No such code</h1><p>Check the link you were sent.</p>`);
+  if (g.used) return page("Tabellar+", `<h1>This code has been used</h1><p>If it was you, Tabellar has it already.</p>`);
+  if (g.plan === "plus") {
+    const line = `${INSTALL} | TABELLAR_PLUS=${g.code} sh`;
+    return page(
+      "Tabellar+",
+      `<h1>Tabellar+ is yours</h1><p>Tabellar on your Mac, with the AI included.</p>
+<p>Open Terminal (press Command and Space, type Terminal, press Return), paste this and press Return:</p>
+<p class="row"><code>${line}</code><button data-copy="${line}">Copy</button></p>
+<p>Tabellar opens. Connect your mail and you are set.</p>
+<p class="small">Have Tabellar already? Open Settings, Plan, and enter <b>${g.code}</b>.</p>${copy}`,
+    );
+  }
+  return page(
+    "Tabellar++",
+    `<h1>Tabellar++ is yours</h1><p>Your own Tabellar, always on, opened from any browser.</p>
+<p><button id="go">Start</button></p><p id="said" class="small" role="status"></p>
+<script nonce="${nonce}">
+const go = document.getElementById("go"), said = document.getElementById("said");
+go.onclick = async () => {
+  go.disabled = true;
+  said.textContent = "Making your Tabellar. About a minute.";
+  const r = await fetch("/api/redeem", { method: "POST", body: JSON.stringify({ code: ${JSON.stringify(g.code)} }) }).catch(() => null);
+  const d = r ? await r.json().catch(() => ({})) : {};
+  if (r && r.ok && d.link) return void location.replace(d.link);
+  said.textContent = d.error || "That did not work. Try again in a minute.";
+  go.disabled = false;
+};
+</script>`,
   );
 }
 
@@ -107,29 +139,25 @@ look(0);
   );
 }
 
-// The dashboard: codes to give, who has one, and ending either. The secret
+// The dashboard: a link for each friend, and everyone given one. The secret
 // comes in the link's fragment once and is kept in this browser.
 export function adminPage(nonce: string): string {
   return page(
     "Tabellar+ dashboard",
-    `<h1>Tabellar+ dashboard</h1><p id="note" role="status"></p>
+    `<h1>Tabellar+</h1><p id="note" class="small" role="status"></p>
 <div id="in" hidden>
-<div class="plan"><h2>Make codes</h2><p class="small">One code a friend, good once. They enter it on the front page (the link fills it in), or a Tabellar+ code in Tabellar's model step. A Tabellar++ code takes a server only once it is used.</p>
-<form id="make" class="make"><label>Plan<select id="plan"><option value="plus">Tabellar+</option><option value="plusplus">Tabellar++</option></select></label>
-<label>Most a month, $<input id="dollars" type="number" min="1" max="50" step="0.5" value="1"></label>
-<label>Months<input id="months" type="number" min="1" step="1" placeholder="No end"></label>
-<label>How many<input id="count" type="number" min="1" max="100" value="1"></label>
-<button>Make</button></form>
-<div id="made"></div></div>
-<h2 style="margin-top:2rem">People</h2><table id="people"></table>
-<h2 style="margin-top:2rem">Codes not used yet</h2><table id="codes"></table>
+<form id="make" class="make"><label>For<input id="name" placeholder="Name" autocomplete="off"></label>
+<label>Plan<select id="plan"><option value="plus">Tabellar+</option><option value="plusplus">Tabellar++</option></select></label>
+<label>AI a month<select id="dollars"><option value="1">Up to $1</option><option value="2">Up to $2</option><option value="5">Up to $5</option><option value="none">No limit</option></select></label>
+<button>Make link</button></form>
+<div id="made"></div>
+<h2 style="margin-top:2rem">Given</h2><table id="people"></table>
 </div>
 <script nonce="${nonce}">
 if (location.hash.length > 20) { try { localStorage.setItem("tabellar-admin", location.hash.slice(1)); } catch {} history.replaceState(null, "", "/admin"); }
 let secret = ""; try { secret = localStorage.getItem("tabellar-admin") || ""; } catch {}
 const $ = (id) => document.getElementById(id);
 const el = (tag, text, more) => Object.assign(document.createElement(tag), { textContent: text ?? "" }, more);
-const day = (iso) => iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
 const PLAN = { plus: "Tabellar+", plusplus: "Tabellar++" };
 const call = async (what, body) => {
   const r = await fetch("/api/admin/" + what, { method: "POST", headers: { Authorization: "Bearer " + secret }, body: JSON.stringify(body || {}) });
@@ -137,40 +165,37 @@ const call = async (what, body) => {
   if (!r.ok) throw new Error(d.error || "That did not work.");
   return d;
 };
-const row = (table, cells, action) => {
-  const tr = table.appendChild(el("tr"));
+const copier = (link) => el("button", "Copy link", { className: "small", onclick: (ev) => navigator.clipboard.writeText(link).then(() => (ev.target.textContent = "Copied")) });
+const row = (cells, link, end) => {
+  const tr = $("people").appendChild(el("tr"));
   for (const c of cells) tr.appendChild(el("td", c));
   const td = tr.appendChild(el("td"));
-  if (action) td.appendChild(el("button", action.label, { className: "small", onclick: action.run }));
+  if (link) td.appendChild(copier(link));
+  if (end) td.appendChild(el("button", "End", { className: "small", onclick: async () => {
+    if (!confirm("End it? It stops working at once.")) return;
+    try { await call("end", { id: end }); load(); } catch (e) { $("note").textContent = e.message; }
+  } }));
 };
-const ender = (id, what) => ({ label: "End", run: async () => {
-  if (!confirm("End " + what + "? It stops working at once.")) return;
-  try { await call("end", { id }); load(); } catch (e) { $("note").textContent = e.message; }
-} });
+const limit = (n) => (n === null ? "no limit" : "$" + n + " a month");
 async function load() {
   let d;
   try { d = await call("overview"); } catch (e) { $("note").textContent = secret ? e.message : "Open the dashboard from its link."; return; }
   $("in").hidden = false;
-  $("note").textContent = (d.keys ? "Model keys come from " + d.keys + ". " : "No model keys yet: codes cannot get a key. ") + "Tabellar++ servers: " + d.servers.used + " of " + d.servers.max + ".";
+  $("note").textContent = d.keys ? "" : "No model keys are set up, so codes cannot get one yet.";
   $("people").replaceChildren();
-  if (!d.people.length) row($("people"), ["Nobody yet."]);
-  for (const p of d.people) row($("people"), [PLAN[p.plan], "$" + p.limit + " a month", p.status === "active" ? (p.until ? "until " + day(p.until) : "no end") : "ended" + (p.ends_at ? ", server kept until " + day(p.ends_at) : ""), p.using ? "in use" : "not used yet", p.error || ""], p.status === "active" ? ender(p.id, "this person's " + PLAN[p.plan]) : null);
-  $("codes").replaceChildren();
-  if (!d.codes.length) row($("codes"), ["None."]);
-  for (const g of d.codes) row($("codes"), [PLAN[g.plan], "$" + g.limit + " a month", g.months ? g.months + " months" : "no end", "made " + day(g.created_at)], ender(g.id, "this unused code"));
+  for (const g of d.codes) row([g.name || "Someone", PLAN[g.plan], limit(g.limit), "not opened yet"], g.link, g.id);
+  for (const p of d.people) row([p.name || "Someone", PLAN[p.plan], limit(p.limit), p.status !== "active" ? "ended" : p.using ? "using it" : "not opened yet"], p.link, p.status === "active" ? p.id : null);
+  if (!d.codes.length && !d.people.length) row(["Nobody yet."]);
 }
 $("make").onsubmit = async (e) => {
   e.preventDefault();
-  const b = e.submitter || $("make").querySelector("button");
+  const b = $("make").querySelector("button");
   b.disabled = true;
   try {
-    const codes = await call("codes", { plan: $("plan").value, dollars: $("dollars").value, months: $("months").value, count: $("count").value });
-    $("made").replaceChildren(el("p", "Shown only now. Send each friend their link.", { className: "small" }));
-    for (const c of codes) {
-      const line = $("made").appendChild(el("p"));
-      line.appendChild(el("code", c.link));
-      line.appendChild(el("button", "Copy", { className: "small", onclick: (ev) => navigator.clipboard.writeText(c.link).then(() => (ev.target.textContent = "Copied")) }));
-    }
+    const made = await call("make", { name: $("name").value, plan: $("plan").value, dollars: $("dollars").value });
+    $("made").replaceChildren(el("p", "", { className: "row" }));
+    $("made").firstChild.append(el("code", made.link), copier(made.link));
+    $("name").value = "";
     load();
   } catch (err) { $("note").textContent = err.message; }
   b.disabled = false;

@@ -97,7 +97,7 @@ export default function SettingsView() {
         </nav>
 
         <div key={section} className={`min-h-0 min-w-0 flex-1 overflow-y-auto md:block ${listOpen ? "hidden" : "block"}`}>
-          <div className="mx-auto max-w-[720px] px-6 pb-16 pt-8 md:px-10">
+          <div className="max-w-[1080px] px-6 pb-16 pt-8 text-[14px] md:px-12">
             <button className="link mb-3 md:hidden" onClick={() => setListOpen(true)}>
               All settings
             </button>

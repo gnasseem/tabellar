@@ -28,11 +28,11 @@ export default function Brief() {
           </button>
         }
       >
-        <Row name="Time" text="When a new Brief starts">
+        <Row name="New Brief at">
           <input type="time" className="input w-[120px]" value={b.time} onChange={(e) => e.target.value && set({ time: e.target.value })} aria-label="Time" />
         </Row>
-        <Row name="Length" text={{ short: "3 decisions at a time", standard: "6 decisions at a time", long: "12 decisions at a time" }[b.length]}>
-          <Seg<Length> value={b.length} onChange={(length) => set({ length })} options={[{ id: "short", label: "Short" }, { id: "standard", label: "Standard" }, { id: "long", label: "Long" }]} />
+        <Row name="Decisions at a time">
+          <Seg<Length> value={b.length} onChange={(length) => set({ length })} options={[{ id: "short", label: "3" }, { id: "standard", label: "6" }, { id: "long", label: "12" }]} />
         </Row>
       </Group>
 
@@ -43,7 +43,7 @@ export default function Brief() {
             // The last one stays: an empty Brief is not a Brief.
             const toggle = () => (!on || b.sections.length > 1) && set({ sections: on ? b.sections.filter((x) => x !== s.id) : SECTIONS.map((x) => x.id).filter((x) => x === s.id || b.sections.includes(x)) });
             return (
-              <div key={s.id} className="flex h-row cursor-default items-center gap-2.5 text-ink" onClick={toggle}>
+              <div key={s.id} className="flex h-row cursor-default items-center gap-2.5 text-[14px] text-ink" onClick={toggle}>
                 <Tick checked={on} onChange={toggle} label={s.label} />
                 {s.label}
               </div>
@@ -53,7 +53,7 @@ export default function Brief() {
       </Group>
 
       <Group title="Sent to you">
-        <Row name="At its time" text="A notification, and the whole Brief with its answers on Telegram when it is connected">
+        <Row name="Send it at its time">
           <Switch label="Send the Brief at its time" on={b.notify !== false} onChange={(notify) => set({ notify })} />
         </Row>
       </Group>

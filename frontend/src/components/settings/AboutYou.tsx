@@ -3,7 +3,6 @@
 import { useCallback, useContext, useEffect, useState } from "react";
 import Icon from "@/components/Icon";
 import { createClient } from "@/lib/db";
-import { here, vault } from "@/lib/host";
 import { api } from "@/lib/outcomes";
 import { useApp } from "../AppShell";
 import { EmailField, useContacts } from "../EmailAutocomplete";
@@ -14,7 +13,7 @@ import { PersonaList, usePersona } from "../HowYouWork";
 function HowYouWork() {
   const { state, error, save } = usePersona();
   return (
-    <Group title="How you deal with mail" note="Who and what gets a draft, only a word, a question first, or nothing. People and domains below come first.">
+    <Group title="How you deal with mail">
       {!state ? (error ? <p className="py-2 text-danger">{error}</p> : loadingLines) : <PersonaList state={state} save={save} />}
     </Group>
   );
@@ -191,7 +190,7 @@ export default function AboutYou() {
       <HowYouWork />
 
       {of("rule").length > 0 && (
-        <Group title="Rules" note="For what Tabellar makes from mail. A new one is a sentence in Automations.">
+        <Group title="Rules">
           {lines("rule", of("rule"), "No todos from job application receipts", "Rule")}
         </Group>
       )}
@@ -271,8 +270,8 @@ export default function AboutYou() {
         {!of("topic").length && adding !== "topic" && <p className="flex min-h-row items-center text-ink3">None</p>}
       </Group>
 
-      <Group title="Your data" note={`All of it is in one file on ${here()}. Keys and tokens are in ${vault()}.`}>
-        <Row name="Knowledge" text="People and companies noted from your mail">
+      <Group title="Your data">
+        <Row name="People and companies noted from your mail">
           <button className="btn" onClick={() => setView("relationships")}>
             Open Knowledge
           </button>

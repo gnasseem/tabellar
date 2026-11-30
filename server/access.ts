@@ -126,12 +126,12 @@ export function checkPasskey(a: Assertion): void {
 export function signInPage(code: string | null, nonce: string): string {
   const adding = code !== null;
   const ready = adding || hasPasskey();
-  const title = adding ? "Make your key" : "Open your Tabellar";
+  const title = adding ? "Welcome to Tabellar++" : "Open your Tabellar";
   const text = adding
-    ? "A passkey opens this Tabellar from now on: your fingerprint, face or device code. It stays with your device or password manager."
+    ? "Make a passkey and you are in. From then on, this address and your passkey open it from any browser."
     : ready
-      ? "Use the passkey you made for this Tabellar."
-      : "Open the link you were given when this Tabellar was made.";
+      ? "Sign in with your passkey."
+      : "Open the link you were given.";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tabellar</title>
 <style nonce="${nonce}">body{font:16px/1.5 system-ui,-apple-system,sans-serif;max-width:26rem;margin:22vh auto 0;padding:0 1.25rem;color:#202124;background:#fff}h1{font-size:1.6rem;margin:0 0 .5rem}
 button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:.65rem 1.1rem;background:#a33a24;color:#fff;cursor:pointer}button:disabled{opacity:.5}#said{color:#a33a24;min-height:1.5em}

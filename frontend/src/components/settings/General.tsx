@@ -36,8 +36,8 @@ export default function General() {
       addToast("error", (e as Error).message);
     }
   };
-  const pick = (name: string, text: string, key: string, value: number, options: [number, string][]) => (
-    <Row name={name} text={text}>
+  const pick = (name: string, key: string, value: number, options: [number, string][]) => (
+    <Row name={name}>
       <select className="input w-auto" aria-label={name} value={value} onChange={(e) => save({ [key]: Number(e.target.value) })}>
         {options.map(([v, label]) => (
           <option key={v} value={v}>
@@ -54,16 +54,16 @@ export default function General() {
         <div className="-mx-2 py-1">
           <LevelControl value={level} onChange={(l) => save({ autonomy_level: l })} />
         </div>
-        <Row name="Pause" text="Mail still syncs">
+        <Row name="Pause">
           <Switch label="Pause" on={!!profile.engine_paused} onChange={(v) => save({ engine_paused: v })} />
         </Row>
       </Group>
 
       {level === "autopilot" && (
-        <Group title="Autopilot limits" note="Only to the person who wrote, in the same thread, with no cc and no attachments.">
-          {pick("Wait before sending", "Time to cancel each reply", "autopilot_delay_min", profile.autopilot_delay_min ?? 5, [2, 5, 10, 30, 60].map((m) => [m, `${m} minutes`]))}
-          {pick("Replies per day", "Then drafts until tomorrow", "autopilot_daily_cap", profile.autopilot_daily_cap ?? 5, [1, 3, 5, 10, 20].map((n) => [n, String(n)]))}
-          <Row name="Only people you have written to" text="Anyone else gets a draft">
+        <Group title="Autopilot">
+          {pick("Wait before sending", "autopilot_delay_min", profile.autopilot_delay_min ?? 5, [2, 5, 10, 30, 60].map((m) => [m, `${m} minutes`]))}
+          {pick("Replies per day", "autopilot_daily_cap", profile.autopilot_daily_cap ?? 5, [1, 3, 5, 10, 20].map((n) => [n, String(n)]))}
+          <Row name="Only to people you have written to">
             <Switch label="Only people you have written to" on={profile.autopilot_known_only !== false} onChange={(v) => save({ autopilot_known_only: v })} />
           </Row>
         </Group>
@@ -72,19 +72,19 @@ export default function General() {
       <Group title={host.headless ? "Setup" : "This Mac"}>
         {!host.headless && (
           <>
-            <Row name="Start at login" text="Keeps running with the window closed">
+            <Row name="Start at login">
               {autostart === null ? <span className="skel block h-[18px] w-8" aria-label="Loading" /> : <Switch label="Start at login" on={autostart} onChange={toggleAutostart} />}
             </Row>
-            <Row name="Stay awake on power" text="While plugged in, with the lid open">
+            <Row name="Stay awake when plugged in">
               <Switch label="Stay awake on power" on={!!profile.keep_awake} onChange={(v) => save({ keep_awake: v })} />
             </Row>
-            <Row name="Menu bar" text="What needs you, and Pause">
+            <Row name="Show in the menu bar">
               <Switch label="Menu bar" on={profile.menu_bar !== false} onChange={(v) => save({ menu_bar: v })} />
             </Row>
           </>
         )}
         {host.hosted && (
-          <Row name="Sign out" text="Here, or in every browser">
+          <Row name="Sign out">
             <span className="flex gap-2">
               <button className="btn" onClick={() => signOut(false)}>
                 Here
@@ -95,7 +95,7 @@ export default function General() {
             </span>
           </Row>
         )}
-        <Row name="First-run steps" text="Mail, model, About you, examples from your mail, people and labels, level">
+        <Row name="First-run steps">
           <button
             className="btn"
             onClick={() => {

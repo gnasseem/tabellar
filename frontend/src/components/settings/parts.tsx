@@ -25,13 +25,13 @@ export function useProfile() {
 export function Group({ title, right, note, children }: { title: string; right?: ReactNode; note?: ReactNode; children: ReactNode }) {
   return (
     <section className="mt-8 first-of-type:mt-0">
-      <div className="mb-1.5 flex min-h-6 items-center gap-3">
-        <h3 className="label">{title}</h3>
+      <div className="mb-2 flex min-h-7 items-center gap-3">
+        <h3 className="text-[13px] font-semibold text-ink2">{title}</h3>
         <span className="flex-1" />
         {right}
       </div>
       <div className="divide-y divide-line-soft border-y border-line-soft">{children}</div>
-      {note && <p className="mt-2 text-xs leading-normal text-ink3">{note}</p>}
+      {note && <p className="mt-2 text-[13px] leading-normal text-ink3">{note}</p>}
     </section>
   );
 }
@@ -40,9 +40,9 @@ export function Group({ title, right, note, children }: { title: string; right?:
 export function Row({ name, text, children }: { name: ReactNode; text?: ReactNode; children?: ReactNode }) {
   return (
     <div className="flex min-h-setting flex-wrap items-center gap-x-4 gap-y-2 py-row2">
-      <div className="min-w-[150px] flex-1">
-        <div className="text-[13px] text-ink">{name}</div>
-        {text && <div className="mt-px text-xs leading-snug text-ink2">{text}</div>}
+      <div className="min-w-[160px] flex-1">
+        <div className="text-[14px] text-ink">{name}</div>
+        {text && <div className="mt-0.5 text-[13px] leading-snug text-ink3">{text}</div>}
       </div>
       {children !== undefined && <div className="flex flex-none items-center gap-2">{children}</div>}
     </div>
@@ -50,13 +50,13 @@ export function Row({ name, text, children }: { name: ReactNode; text?: ReactNod
 }
 
 // A row that is one of several choices, chosen by clicking anywhere on it.
-export function ChoiceRow({ on, onClick, name, text }: { on: boolean; onClick: () => void; name: string; text: string }) {
+export function ChoiceRow({ on, onClick, name, text }: { on: boolean; onClick: () => void; name: string; text?: string }) {
   return (
     <button type="button" role="radio" aria-checked={on} onClick={onClick} className="flex min-h-setting w-full items-center gap-3 py-row2 text-left">
       <RadioDot on={on} />
       <span className="min-w-0 flex-1">
-        <span className={`block text-[13px] text-ink ${on ? "font-medium" : ""}`}>{name}</span>
-        <span className="mt-px block text-xs leading-snug text-ink2">{text}</span>
+        <span className={`block text-[14px] text-ink ${on ? "font-medium" : ""}`}>{name}</span>
+        {text && <span className="mt-0.5 block text-[13px] leading-snug text-ink3">{text}</span>}
       </span>
     </button>
   );

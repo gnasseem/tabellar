@@ -187,7 +187,6 @@ function Signatures() {
         <span className="pt-1.5 text-ink3">Signature</span>
         <div>
           <SignatureBody key={editing?.id ?? "new"} initial={form.html} onChange={(html) => setForm((f) => ({ ...f, html }))} />
-          <p className="mt-1.5 text-xs text-ink2">Your contact block, added after your sign-off: name, title, company, phone or a link.</p>
         </div>
       </div>
       <div className="grid grid-cols-[88px_minmax(0,1fr)] items-center gap-x-3">
@@ -344,7 +343,6 @@ function Templates() {
           New template
         </button>
       }
-      note="Inserted from More in compose."
     >
       {open === "new" && editor}
       {!list

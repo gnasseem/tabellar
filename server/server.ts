@@ -156,6 +156,14 @@ export function startServer({ headless = false, stop = () => {} } = {}): Promise
       const hasToken = outside ? isSession(bearer) : sameSecret(bearer, token);
       const hasCookie = outside ? isSession(session) : sameSecret(cookie(req, COOKIE), token);
 
+      // The owner's Mac lending its model (lend.ts), with the pairing token.
+      if (outside && path.startsWith("/lend/")) {
+        if (req.method === "GET") return send(res, 200, "Paste this link in Tabellar on your Mac: Settings, Plan, Your Mac's model.");
+        const { lendRoute } = await import("./lend.ts");
+        const r = await lendRoute(path, bearer, JSON.parse((await readBody(req)).toString("utf8") || "{}"));
+        return r.data === undefined ? send(res, r.status, "") : sendJson(res, r.status, r.data);
+      }
+
       if (outside && path.startsWith("/auth/")) {
         if (req.method !== "POST") return send(res, 405, "POST only");
         const body = JSON.parse((await readBody(req, 16_384)).toString("utf8") || "{}");
@@ -336,6 +344,7 @@ export function startServer({ headless = false, stop = () => {} } = {}): Promise
       // A local model needs Ollama running; start it if it is not.
       if ([loadConfig().model, loadConfig().fastModel].some((m) => m?.format === "ollama")) startOllama().catch(() => {});
       refreshPlus().catch((e) => console.error("[plus]", (e as Error).message));
+      if (loadConfig().lendTo) import("./lend.ts").then((m) => m.startLending());
       const stopEngine = startEngine();
       if (headless) CHANNELS.splice(CHANNELS.indexOf(macos), 1);
       const stopKeepAwake = headless ? () => {} : startKeepAwake();

@@ -93,6 +93,16 @@ case ":$PATH:" in
     ;;
 esac
 
+# TABELLAR_PLUS=<code>, from the page that gave a Tabellar+ code: the AI is on
+# from the first start. A Tabellar too old to take it gets the code shown.
+if [ -n "${TABELLAR_PLUS:-}" ]; then
+  if "$BIN/tabellar" help 2>/dev/null | grep -q "setup plus"; then
+    "$BIN/tabellar" setup plus "$TABELLAR_PLUS" || say "Tabellar+ is not on yet. In Tabellar, open Settings, Plan, and enter $TABELLAR_PLUS"
+  else
+    say "When Tabellar asks where the model runs, choose Cloud, then Tabellar+, and enter $TABELLAR_PLUS"
+  fi
+fi
+
 # TABELLAR_INSTALL_ONLY=1 installs without starting, for a script.
 [ -z "${TABELLAR_INSTALL_ONLY:-}" ] || { say "Installed. Start it with: tabellar start"; exit 0; }
 # Run again over an older Tabellar, this updates it: restart stops the running

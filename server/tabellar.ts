@@ -6,6 +6,7 @@
 //                     the same steps on first start)
 //   tabellar setup google   Sign in to Google through your own client
 //   tabellar setup microsoft   The Azure app for Outlook and Microsoft 365
+//   tabellar setup plus <code>   Tabellar+ for the AI, with the code given
 //   tabellar start    Run Tabellar and open its window (Ctrl-C stops it)
 //   tabellar serve    Run it on a machine with no screen: no window, no menu
 //                     bar, Telegram for what would be a notification
@@ -31,7 +32,7 @@ import { publicUrl } from "./access.ts";
 import { lock, unlock } from "./place.ts";
 import {
   findClientFiles, saveGoogleClient, saveMicrosoftClient, useBuiltInGoogleClient, moveToTrash, OLLAMA_URL, LOCAL_CHOICES, SMALL_MAC_GB, memoryGb, recommendedLocalModel,
-  ollamaInstalled, ollamaModels, startOllama, installOllama, pullOllamaModel, PROVIDERS, listModels, savedKeyFor, type Progress,
+  ollamaInstalled, ollamaModels, startOllama, installOllama, pullOllamaModel, PROVIDERS, listModels, savedKeyFor, activatePlus, type Progress,
 } from "./setup.ts";
 
 const [command = "help", ...args] = process.argv.slice(2);
@@ -282,6 +283,11 @@ async function setupMicrosoft() {
 
 async function setup() {
   if (args.includes("microsoft")) return setupMicrosoft();
+  if (args[0] === "plus") {
+    if (!args[1]) throw new Error("Usage: tabellar setup plus <code>");
+    await activatePlus(args[1]);
+    return console.log("Tabellar+ is on: the AI is included.");
+  }
   const config = loadConfig();
   console.log("Tabellar setup. Press Enter to accept the answer in brackets.\n");
   await setupGoogle(config);
@@ -468,7 +474,7 @@ try {
   else if (command === "mcp") await (await import("./mcp.ts")).serveMcp();
   else if (command === "check") check();
   else {
-    console.log("Usage: tabellar <setup|start|restart|serve|open|status|autostart|move|mcp|check>");
+    console.log("Usage: tabellar <setup|start|restart|serve|open|status|autostart|move|mcp|check>, or tabellar setup plus <code>");
     process.exitCode = command === "help" ? 0 : 1;
   }
 } catch (e) {

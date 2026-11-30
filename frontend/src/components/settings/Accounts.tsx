@@ -83,7 +83,6 @@ export default function Accounts() {
           {adding ? "Cancel" : "Add an account"}
         </button>
       }
-      note="A Gmail account also sends from the addresses in its Send mail as list."
     >
       {adding && (
         <div className="border-b border-line-soft pb-5 pt-1">

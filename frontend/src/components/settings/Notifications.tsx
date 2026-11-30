@@ -26,26 +26,16 @@ export function Notifications({ go }: { go: (section: string) => void }) {
     <>
       <Group title="Notify about">
         <div role="radiogroup" aria-label="Notify about" className="divide-y divide-line-soft">
-          <ChoiceRow on={level === "needs"} onClick={() => save({ notification_level: "needs" })} name="Anything that needs you" text="A reply to send, something to do, approve or answer, and the people marked most important" />
-          <ChoiceRow on={level === "vip"} onClick={() => save({ notification_level: "vip" })} name="Only the most important people" text="Those marked so in About you" />
-          <ChoiceRow on={level === "none"} onClick={() => save({ notification_level: "none" })} name="Nothing" text="A reply Autopilot is about to send is still announced, so it can be cancelled" />
+          <ChoiceRow on={level === "needs"} onClick={() => save({ notification_level: "needs" })} name="Anything that needs you" />
+          <ChoiceRow on={level === "vip"} onClick={() => save({ notification_level: "vip" })} name="Only the most important people" />
+          <ChoiceRow on={level === "none"} onClick={() => save({ notification_level: "none" })} name="Nothing" />
         </div>
       </Group>
       <Group title="When and what">
-        <Row
-          name="The Brief"
-          text={
-            <>
-              Its first three lines, at its time{" "}
-              <button className="link ml-1" onClick={() => go("brief-itself")}>
-                Change
-              </button>
-            </>
-          }
-        >
+        <Row name="The Brief">
           <Switch label="The Brief" on={brief.notify !== false} onChange={(v) => save({ brief: { ...brief, notify: v } })} />
         </Row>
-        <Row name="An hour before a meeting" text="The last thread with the people in it, and what is open between you">
+        <Row name="An hour before a meeting">
           <Switch label="An hour before a meeting" on={profile.notify_meetings !== false} onChange={(v) => save({ notify_meetings: v })} />
         </Row>
         <Row
@@ -61,7 +51,7 @@ export function Notifications({ go }: { go: (section: string) => void }) {
         >
           <Switch label="Quiet outside working hours" on={!!profile.notification_quiet} onChange={(v) => save({ notification_quiet: v })} />
         </Row>
-        <Row name="Show sender and summary" text="Off shows only that mail arrived">
+        <Row name="Show sender and summary">
           <Switch label="Show sender and summary" on={profile.notification_preview !== false} onChange={(v) => save({ notification_preview: v })} />
         </Row>
       </Group>
@@ -95,7 +85,7 @@ export function HoursAndCalendar() {
         </Row>
       </Group>
       <Group title="Calendar">
-        <Row name="Send invitations to attendees" text="The calendar emails the people invited">
+        <Row name="Email invitations to attendees">
           <Switch label="Send invitations to attendees" on={profile.calendar_send_invites !== false} onChange={(v) => save({ calendar_send_invites: v })} />
         </Row>
       </Group>

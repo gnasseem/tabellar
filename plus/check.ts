@@ -13,7 +13,7 @@ export async function check(t: Parts): Promise<void> {
   Object.assign(process.env, { MASTER: "m".repeat(40), PADDLE_WEBHOOK_SECRET: "whsec", PADDLE_PRICE_PLUS: "pri_plus", PADDLE_PRICE_PLUSPLUS: "pri_plusplus", PUBLIC_URL: "https://plus.example", IMAGE: "image:1" });
   delete process.env.VERCEL_TOKEN;
   const calls: Call[] = [];
-  const keys = new Map<string, { limit: number; usage_monthly: number; disabled: boolean; at: string }>();
+  const keys = new Map<string, { limit: number | null; usage_monthly: number; disabled: boolean; at: string }>();
   let refuse = "";
   let n = 0;
   t.wire.fetch = async (url: string, init: RequestInit) => {
@@ -32,7 +32,7 @@ export async function check(t: Parts): Promise<void> {
       const id = path.split("/")[2];
       if (method === "POST") {
         const hash = `h${++n}`;
-        keys.set(hash, { limit: body.limit, usage_monthly: 0, disabled: false, at: "openrouter" });
+        keys.set(hash, { limit: body.limit ?? null, usage_monthly: 0, disabled: false, at: "openrouter" });
         return say(201, { key: `sk-${hash}`, data: { hash } });
       }
       const k = keys.get(id);
@@ -44,9 +44,9 @@ export async function check(t: Parts): Promise<void> {
     if (u.host === "api.vercel.com") {
       if (method === "POST" && u.pathname === "/v1/api-keys") {
         assert.equal(body.purpose, "ai-gateway");
-        if (body.aiGatewayQuota.limitAmount < 1) return say(400, { error: "too small" });
+        if (body.aiGatewayQuota && body.aiGatewayQuota.limitAmount < 1) return say(400, { error: "too small" });
         const id = `k${++n}`;
-        keys.set(id, { limit: body.aiGatewayQuota.limitAmount, usage_monthly: 0, disabled: false, at: "vercel" });
+        keys.set(id, { limit: body.aiGatewayQuota?.limitAmount ?? null, usage_monthly: 0, disabled: false, at: "vercel" });
         return say(200, { apiKeyString: `vck_${id}`, apiKey: { id } });
       }
       if (u.pathname === "/ai-gateway/budgets/list") {
@@ -172,6 +172,15 @@ export async function check(t: Parts): Promise<void> {
     assert.match(vSpent.body.error, /used up/);
     assert.equal(switched.status, 200);
     assert.equal([...keys.values()].filter((k) => k.at === "openrouter").length, 0, "a key made at OpenRouter is deleted there");
+  });
+  const endless = await t.invite("plus", "none");
+  const endlessKey = await post("/api/key", { code: endless.code });
+  [...keys.values()].at(-1)!.usage_monthly = 500;
+  const endlessAgain = await post("/api/key", { code: endless.code });
+  ok("a code with no limit gets a key with no quota, again and again", () => {
+    assert.deepEqual([endlessKey.status, endlessAgain.status], [200, 200]);
+    assert.equal(endless.person.limit_usd, null);
+    assert.equal([...keys.values()].at(-1)!.limit, null);
   });
   delete process.env.VERCEL_TOKEN;
 
@@ -331,13 +340,19 @@ export async function check(t: Parts): Promise<void> {
     assert.match(serverInApp.body.error, /for Tabellar\+\+/);
     assert.deepEqual([serverOnPage.status, serverOnPage.body.plan], [200, "plusplus"]);
     assert.ok(t.one("code_hash = ?", t.hash(serverOnPage.body.code)).app);
+    assert.match(serverOnPage.body.link, /^https:\/\/tabellar-[0-9a-f]+\.plus\.example\/\?code=/);
     assert.deepEqual(badGifts, ["refused", "refused", "refused"]);
   });
   const admin = { Authorization: `Bearer ${t.adminSecret()}` };
   const strangers = [await post("/api/admin/overview", {}), await post("/api/admin/overview", {}, { Authorization: `Bearer ${"x".repeat(t.adminSecret().length)}` })];
-  const made = await post("/api/admin/codes", { plan: "plus", count: "2", dollars: "1", months: "3" }, admin);
-  const badMade = await post("/api/admin/codes", { plan: "free" }, admin);
-  const friend = await post("/api/redeem", { code: made.body[0].code });
+  const made = await post("/api/admin/make", { plan: "plus", dollars: "1", months: "3", name: "Sam" }, admin);
+  const badMade = await post("/api/admin/make", { plan: "free" }, admin);
+  const madeCode = made.body.link.split("/g/")[1];
+  const giftPages = [await fetch(made.body.link.replace("https://plus.example", base)), await fetch(`${base}/g/AAAA-BBBB-CCCC`)];
+  const giftText = await giftPages[0].text();
+  const friend = await post("/api/redeem", { code: madeCode });
+  const usedPage = await (await fetch(made.body.link.replace("https://plus.example", base))).text();
+  const made2 = await post("/api/admin/make", { plan: "plus", dollars: "none" }, admin);
   const before = await post("/api/admin/overview", {}, admin);
   const friendId = t.one("code_hash = ?", t.hash(friend.body.code)).id;
   const codeEnded = await post("/api/admin/end", { id: before.body.codes.find((g: any) => g.plan === "plus").id }, admin);
@@ -348,10 +363,14 @@ export async function check(t: Parts): Promise<void> {
   ok("the dashboard opens only with its secret, makes codes, and ends a person or an unused code", () => {
     assert.deepEqual(strangers.map((r) => r.status), [401, 401]);
     assert.equal(made.status, 200);
-    assert.equal(made.body.length, 2);
-    assert.equal(made.body[0].link, `https://plus.example/#${made.body[0].code}`);
+    assert.match(made.body.link, /^https:\/\/plus\.example\/g\/[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
     assert.deepEqual([badMade.status, badMade.body.error], [400, "The plan is plus or plusplus."]);
+    assert.deepEqual(giftPages.map((r) => r.status), [200, 404]);
+    assert.ok(giftText.includes(`TABELLAR_PLUS=${madeCode} sh`), "the install line carries the code");
+    assert.ok(usedPage.includes("has been used"));
     assert.equal(friend.status, 200);
+    assert.equal(t.one("code_hash = ?", t.hash(friend.body.code)).name, "Sam");
+    assert.equal(before.body.codes.find((g: any) => g.link === made2.body.link).limit, null);
     assert.deepEqual([codeEnded.status, personEnded.status], [200, 200]);
     assert.equal(after.body.codes.length, before.body.codes.length - 1);
     assert.equal(after.body.people.find((p: any) => p.id === friendId).status, "ended");

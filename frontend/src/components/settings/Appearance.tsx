@@ -15,7 +15,7 @@ export default function Appearance() {
         <Row name="Theme">
           <Seg<ThemeChoice> value={profile.theme} onChange={(theme) => save({ theme })} options={[{ id: "light", label: "Light" }, { id: "dark", label: "Dark" }, { id: "auto", label: "Auto" }]} />
         </Row>
-        <Row name="Accent" text="What needs you, main buttons, replies going out">
+        <Row name="Accent">
           <div className="flex gap-1" role="radiogroup" aria-label="Accent">
             {ACCENTS.map((a) => (
               <button
@@ -42,7 +42,7 @@ export default function Appearance() {
         </Row>
       </Group>
 
-      <Group title="In the sidebar" note="A hidden page still opens with its key or from a link.">
+      <Group title="In the sidebar">
         <div className="grid grid-cols-2 gap-x-6 py-1.5 sm:grid-cols-3">
           {NAV.flat()
             .filter((i) => i.id !== "inbox")
@@ -50,7 +50,7 @@ export default function Appearance() {
               const on = !look.hidden.includes(i.id);
               const toggle = () => set({ hidden: on ? [...look.hidden, i.id] : look.hidden.filter((x) => x !== i.id) });
               return (
-                <div key={i.id} className="flex h-row cursor-default items-center gap-2.5 text-ink" onClick={toggle}>
+                <div key={i.id} className="flex h-row cursor-default items-center gap-2.5 text-[14px] text-ink" onClick={toggle}>
                   <Tick checked={on} onChange={toggle} label={i.label} />
                   {i.label}
                 </div>

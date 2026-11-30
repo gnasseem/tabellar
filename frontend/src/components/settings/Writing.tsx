@@ -88,10 +88,6 @@ export default function Writing() {
   const base = (f: Field) => style[f] || "";
   const hint = (f: Field, such: string) => (kind === "all" ? such : base(f) ? base(f).replace("\n", ", ").replace(/,,/g, ",") : such);
   const mark = (f: Field) => (style.edited.includes(`${kind}.${f}`) && own(f) ? "You set this" : kind !== "all" && !own(f) ? "As for everyone" : undefined);
-  const note = [
-    style.last_learned_at ? `Learned from ${style.sample_count.toLocaleString()} sent emails on ${new Date(style.last_learned_at).toLocaleDateString([], { day: "numeric", month: "long" })}${style.edits.length ? " and from your changes to drafts since" : ""}.` : "",
-    "{name} stands for the person's name; None leaves the line out.",
-  ];
 
   return (
     <>
@@ -102,7 +98,7 @@ export default function Writing() {
             {learning ? "Reading sent mail" : style.last_learned_at ? "Learn again" : "Learn from sent mail"}
           </button>
         }
-        note={note.filter(Boolean).join(" ")}
+        note="{name} stands for the person's name."
       >
         <div className="-ml-2 py-1.5">
           <Seg<Kind> value={kind} onChange={setKind} options={KINDS} />
@@ -146,7 +142,7 @@ export default function Writing() {
         />
       </Group>
 
-      <Group title="Phrases to avoid" note={style.avoid.length ? "Also in other words: a draft that says one is written again without it." : undefined}>
+      <Group title="Phrases to avoid">
         <div className="flex flex-wrap items-center gap-1.5 py-2.5">
           {style.avoid.map((p) => (
             <span key={p} className="flex min-h-6 items-center gap-1 rounded-md bg-field py-0.5 pl-2 pr-1 text-[12.5px] text-ink">
@@ -182,7 +178,6 @@ export default function Writing() {
             {writing ? "Writing" : sample ? "Write another" : "Write a sample reply"}
           </button>
         }
-        note="Kept nowhere and sent to nobody."
       >
         {writing ? (
           loadingLines
@@ -198,9 +193,7 @@ export default function Writing() {
             <p className="mt-1 line-clamp-3 whitespace-pre-line text-[12.5px] leading-normal text-ink2">{sample.text.replace(/\n{2,}/g, "\n")}</p>
             <p className="inset mt-3 whitespace-pre-wrap leading-[1.6] text-ink">{sample.draft}</p>
           </div>
-        ) : (
-          <p className="py-3 text-ink3">A reply to a recent email from {kind === "all" ? "anyone" : { org: "your organisation", known: "someone you know", stranger: "a stranger" }[kind]}</p>
-        )}
+        ) : null}
       </Group>
     </>
   );

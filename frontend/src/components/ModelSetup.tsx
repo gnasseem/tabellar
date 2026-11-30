@@ -565,7 +565,7 @@ export function PlusForm({ current, url, onSaved }: { current: boolean; url: str
     setError("");
     try {
       const r = await setupPost<{ code?: string }>("/plus", { code });
-      setOwn(r.code ?? "");
+      setOwn(r.code ?? "on");
       setCode("");
       await onSaved();
     } catch (e) {
@@ -590,27 +590,21 @@ export function PlusForm({ current, url, onSaved }: { current: boolean; url: str
           {busy ? "Checking" : "Use it"}
         </button>
       </div>
-      <p className="text-xs leading-normal text-ink2">
-        A code from a friend works here too. No code?{" "}
-        <a href={url} target="_blank" rel="noreferrer" className="link">
-          Get Tabellar+ or Tabellar++
+      {own && <p className="text-xs leading-normal text-ok">Tabellar+ is on.</p>}
+      {!current && (
+        <a href={url} target="_blank" rel="noreferrer" className="link text-xs">
+          No code?
         </a>
-      </p>
-      {own && (
-        <p className="text-xs leading-normal text-ink2">
-          Tabellar+ is on. This is your own code, for another computer; keep it like a password: <span className="select-all font-mono text-ink">{own}</span>
-        </p>
       )}
-      <p className="text-xs leading-normal text-ink2">The mail being read goes from {here()} straight to the model, at companies that keep none of it. It does not pass through Tabellar.</p>
       <ErrorLine text={error} />
     </form>
   );
 }
 
 // Settings, Models: the same picker for each slot, with its own state.
-const SLOTS: { id: Slot; label: string; text: string }[] = [
-  { id: "careful", label: "Careful model", text: "Writes drafts, answers in Ask, runs cleanup plans." },
-  { id: "fast", label: "Fast model", text: "Reads each new email to sort it, summarise it and find todos and meetings." },
+const SLOTS: { id: Slot; label: string }[] = [
+  { id: "careful", label: "Writes" },
+  { id: "fast", label: "Reads each email" },
 ];
 
 export function ModelSettings() {
@@ -649,15 +643,14 @@ export function ModelSettings() {
             options={SLOTS}
           />
         </div>
-        <p className="mt-2 text-xs text-ink2">{SLOTS.find((s) => s.id === slot)!.text}</p>
-        <p className="mt-1.5 text-ink2">
+        <p className="mt-3 text-ink2">
           {shown?.ready ? (
             <>
               {slot === "fast" && sameAsCareful ? "Reading mail with the careful model, " : "Using "}
               <span className="font-medium text-ink">{modelLabel(shown, state.providers)}</span>.
             </>
           ) : (
-            "No model yet. Mail still syncs, but sorting and drafts wait until you choose one."
+            "No model yet."
           )}
           {saved === slot && <span className="ml-2 text-ok">Saved.</span>}
         </p>

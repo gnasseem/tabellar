@@ -115,9 +115,16 @@ export default function Welcome({ session, error, again = false }: { session?: S
     },
     [profile, again],
   );
-  const at = ORDER.indexOf(step);
-  const next = () => go(ORDER[Math.min(at + 1, ORDER.length - 1)]);
-  const previous = at > (again || profile ? 1 : 0) ? () => go(ORDER[at - 1]) : undefined;
+  // With Tabellar+ or Tabellar++ the model comes with the plan: no step for it.
+  const planModel = !again && state?.model?.provider === "plus" && !!state.model.ready;
+  const order = planModel ? ORDER.filter((s) => s !== "model") : ORDER;
+  const shown = planModel ? STEPS.filter((s) => s.id !== "model") : STEPS;
+  const at = Math.max(0, order.indexOf(step));
+  const next = () => go(order[Math.min(at + 1, order.length - 1)]);
+  const previous = at > (again || profile ? 1 : 0) ? () => go(order[at - 1]) : undefined;
+  useEffect(() => {
+    if (planModel && step === "model") go("about");
+  }, [planModel, step, go]);
 
   const header = (
     <>
@@ -132,9 +139,9 @@ export default function Welcome({ session, error, again = false }: { session?: S
   const steps =
     step === "welcome"
       ? []
-      : STEPS.map((s, i) => {
+      : shown.map((s, i) => {
           const n = i + 1;
-          return { title: s.title, state: n < at ? ("done" as const) : n === at ? ("now" as const) : ("later" as const), go: !!profile && n <= reached && n !== at ? () => go(s.id) : undefined };
+          return { title: s.title, state: n < at ? ("done" as const) : n === at ? ("now" as const) : ("later" as const), go: !!profile && ORDER.indexOf(s.id) <= reached && n !== at ? () => go(s.id) : undefined };
         });
 
   const failure = error ?? (!state ? stateError : "");
@@ -154,6 +161,7 @@ export default function Welcome({ session, error, again = false }: { session?: S
         onNext={next}
       />
     );
+  else if (step === "model" && planModel) content = <Loading />;
   else if (step === "model") content = <ModelStep state={state} refresh={refresh} onNext={next} />;
   else if (step === "about") content = <AboutStep onNext={next} />;
   else if (step === "examples") content = <ExamplesStep onNext={next} />;

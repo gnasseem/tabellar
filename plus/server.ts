@@ -5,10 +5,10 @@
 // (plus/README.md).
 //
 //   node plus/server.ts                    the service
-//   node plus/server.ts invite <plan> [dollars] [months]
+//   node plus/server.ts invite <plan> [dollars|none] [months]
 //                                          a code without paying (plus, plusplus), with its
-//                                          own monthly limit and, if given, an end
-//   node plus/server.ts gift <plan> <how many> [dollars] [months]
+//                                          own monthly limit (none: no limit) and, if given, an end
+//   node plus/server.ts gift <plan> <how many> [dollars|none] [months]
 //                                          short codes for friends, each good once
 //   node plus/server.ts end <id or gift>   end a subscription, or a gift not yet used
 //   node plus/server.ts list
@@ -18,7 +18,7 @@
 import { createServer, request, type IncomingMessage } from "node:http";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { adminPage, checkoutPage, page, startPage } from "./pages.ts";
+import { adminPage, checkoutPage, giftPage, page, startPage } from "./pages.ts";
 
 const env = (k: string, fallback = "") => process.env[k] || fallback;
 const DAY = 86_400_000;
@@ -33,7 +33,8 @@ type Where = "vercel" | "openrouter";
 type Person = {
   id: string; plan: Plan; code_hash: string; status: "active" | "ended"; key_hash: string | null; key_where: Where | null; app: string | null; machine: string | null;
   subscription: string | null; seen_at: string | null; ends_at: string | null; error: string | null; created_at: string;
-  limit_usd: number; free_until: string | null;
+  // null: no monthly limit.
+  limit_usd: number | null; free_until: string | null; name: string | null;
 };
 
 const db = new DatabaseSync(env("PLUS_DB", "/data/plus.db"));
@@ -41,12 +42,20 @@ db.exec(`PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;
 CREATE TABLE IF NOT EXISTS people (
   id TEXT PRIMARY KEY, plan TEXT NOT NULL, code_hash TEXT NOT NULL UNIQUE, status TEXT NOT NULL, key_hash TEXT, key_where TEXT, app TEXT, machine TEXT,
   subscription TEXT UNIQUE, seen_at TEXT, ends_at TEXT, error TEXT, created_at TEXT NOT NULL,
-  limit_usd REAL NOT NULL DEFAULT ${LIMIT_USD}, free_until TEXT
+  limit_usd REAL DEFAULT ${LIMIT_USD}, free_until TEXT, name TEXT
 );
 CREATE TABLE IF NOT EXISTS gifts (
-  code_hash TEXT PRIMARY KEY, plan TEXT NOT NULL, uses_left INTEGER NOT NULL, limit_usd REAL NOT NULL, months INTEGER, created_at TEXT NOT NULL
+  code_hash TEXT PRIMARY KEY, plan TEXT NOT NULL, uses_left INTEGER NOT NULL, limit_usd REAL, months INTEGER, created_at TEXT NOT NULL, name TEXT, code TEXT
 )`);
-type Gift = { code_hash: string; plan: Plan; uses_left: number; limit_usd: number; months: number | null; created_at: string };
+// Who a code was made for, and a gift's code itself, so its link can be copied again.
+for (const column of ["people ADD COLUMN name TEXT", "gifts ADD COLUMN name TEXT", "gifts ADD COLUMN code TEXT"]) {
+  try {
+    db.exec(`ALTER TABLE ${column}`);
+  } catch {
+    // already there
+  }
+}
+type Gift = { code_hash: string; plan: Plan; uses_left: number; limit_usd: number | null; months: number | null; created_at: string; name: string | null; code: string | null };
 const one = (where: string, ...v: string[]) => db.prepare(`SELECT * FROM people WHERE ${where}`).get(...v) as Person | undefined;
 const many = (where: string, ...v: string[]) => db.prepare(`SELECT * FROM people WHERE ${where}`).all(...v) as Person[];
 function set(id: string, fields: Partial<Person>): void {
@@ -58,10 +67,10 @@ const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 // What a server's own secrets are made from, so none of them is kept.
 const derive = (what: string, id: string) => createHmac("sha256", env("MASTER")).update(`${what}:${id}`).digest("base64url");
 
-function add(plan: Plan, codeHash: string, subscription: string | null = null, limit = LIMIT_USD, freeUntil: string | null = null): Person {
+function add(plan: Plan, codeHash: string, subscription: string | null = null, limit: number | null = LIMIT_USD, freeUntil: string | null = null, name: string | null = null): Person {
   const id = randomBytes(5).toString("hex");
-  db.prepare("INSERT INTO people (id, plan, code_hash, status, subscription, created_at, limit_usd, free_until) VALUES (?, ?, ?, 'active', ?, ?, ?, ?)")
-    .run(id, plan, codeHash, subscription, new Date().toISOString(), limit, freeUntil);
+  db.prepare("INSERT INTO people (id, plan, code_hash, status, subscription, created_at, limit_usd, free_until, name) VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?)")
+    .run(id, plan, codeHash, subscription, new Date().toISOString(), limit, freeUntil, name);
   return one("id = ?", id)!;
 }
 
@@ -69,24 +78,24 @@ function add(plan: Plan, codeHash: string, subscription: string | null = null, l
 const refused = (status: number, message: string) => Object.assign(new Error(message), { status, shown: true });
 
 // What a code given away allows: its own monthly limit, so it costs at most
-// that, and, with months, an end, after which it stops like a cancelled subscription.
-function terms(plan: string, dollars?: string, months?: string): { plan: Plan; limit: number; months: number | null } {
+// that ("none": no limit), and, with months, an end, after which it stops like
+// a cancelled subscription.
+function terms(plan: string, dollars?: string, months?: string): { plan: Plan; limit: number | null; months: number | null } {
   if (plan !== "plus" && plan !== "plusplus") throw refused(400, "The plan is plus or plusplus.");
-  const limit = dollars === undefined ? LIMIT_USD : Number(dollars);
-  if (!(limit >= (keysAt() === "vercel" ? 1 : 0) && limit <= 50)) throw refused(400, `The monthly limit is in dollars, ${keysAt() === "vercel" ? 1 : 0} to 50.`);
+  const limit = dollars === undefined ? LIMIT_USD : dollars === "none" ? null : Number(dollars);
+  if (limit !== null && !(limit >= (keysAt() === "vercel" ? 1 : 0) && limit <= 50)) throw refused(400, `The monthly limit is in dollars, ${keysAt() === "vercel" ? 1 : 0} to 50.`);
   const count = months === undefined ? null : Number(months);
   if (count !== null && !(Number.isInteger(count) && count > 0)) throw refused(400, "Months is a whole number above 0.");
   return { plan, limit, months: count };
 }
 
 // A code of one person's own, given away.
-async function invite(plan: string, dollars?: string, months?: string): Promise<{ person: Person; code: string }> {
+async function invite(plan: string, dollars?: string, months?: string, name: string | null = null): Promise<{ person: Person; code: string }> {
   const t = terms(plan, dollars, months);
   if (t.plan === "plusplus" && full()) throw refused(402, "All Tabellar++ servers are taken for now. Try again later.");
-  const limit = t.limit;
   const until = t.months === null ? null : new Date(Date.now() + t.months * 30 * DAY).toISOString();
   const code = randomBytes(32).toString("base64url");
-  const person = add(t.plan, hash(code), null, limit, until);
+  const person = add(t.plan, hash(code), null, t.limit, until, name);
   if (t.plan === "plusplus") await makeServer(person.id);
   return { person, code };
 }
@@ -95,28 +104,29 @@ async function invite(plan: string, dollars?: string, months?: string): Promise<
 // a code of their own, as if invited, and the gift is gone.
 const GIFT_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const giftForm = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, "");
-function gift(plan: string, howMany: string, dollars?: string, months?: string): string[] {
+function gift(plan: string, howMany: string, dollars?: string, months?: string, name: string | null = null): string[] {
   const t = terms(plan, dollars, months);
   const count = Number(howMany || "1");
   if (!(Number.isInteger(count) && count > 0 && count <= 100)) throw refused(400, "How many is a whole number, 1 to 100.");
   return Array.from({ length: count }, () => {
-    const letters = [...randomBytes(12)].map((b) => GIFT_LETTERS[b & 31]).join("");
-    db.prepare("INSERT INTO gifts (code_hash, plan, uses_left, limit_usd, months, created_at) VALUES (?, ?, 1, ?, ?, ?)")
-      .run(hash(letters), t.plan, t.limit, t.months, new Date().toISOString());
-    return letters.match(/.{4}/g)!.join("-");
+    const code = [...randomBytes(12)].map((b) => GIFT_LETTERS[b & 31]).join("").match(/.{4}/g)!.join("-");
+    db.prepare("INSERT INTO gifts (code_hash, plan, uses_left, limit_usd, months, created_at, name, code) VALUES (?, ?, 1, ?, ?, ?, ?, ?)")
+      .run(hash(giftForm(code)), t.plan, t.limit, t.months, new Date().toISOString(), name, code);
+    return code;
   });
 }
+const giftLink = (code: string) => `${env("PUBLIC_URL")}/g/${code}`;
 const giftOf = (code: string) => db.prepare("SELECT * FROM gifts WHERE code_hash = ?").get(hash(giftForm(code))) as Gift | undefined;
 async function redeem(code: string, only?: Plan): Promise<{ person: Person; code: string } | undefined> {
   if (giftForm(code).length !== 12) return undefined;
   const g = giftOf(code);
   if (!g) return undefined;
-  if (only && g.plan !== only) throw refused(400, `This code is for Tabellar++, which runs in a browser. Open ${env("PUBLIC_URL")} and enter it there.`);
+  if (only && g.plan !== only) throw refused(400, `This code is for Tabellar++, which runs in a browser. Open ${giftLink(code)} instead.`);
   if (db.prepare("UPDATE gifts SET uses_left = uses_left - 1 WHERE code_hash = ? AND uses_left > 0").run(g.code_hash).changes !== 1) {
     throw refused(404, "This code has already been used.");
   }
   try {
-    return await invite(g.plan, String(g.limit_usd), g.months === null ? undefined : String(g.months));
+    return await invite(g.plan, g.limit_usd === null ? "none" : String(g.limit_usd), g.months === null ? undefined : String(g.months), g.name);
   } catch (e) {
     db.prepare("UPDATE gifts SET uses_left = uses_left + 1 WHERE code_hash = ?").run(g.code_hash);
     throw e;
@@ -146,12 +156,13 @@ const vercel = (method: string, path: string, body?: unknown, fine?: number[]) =
 };
 
 const keys = {
-  async make(where: Where, name: string, limit: number): Promise<{ key: string; id: string }> {
+  // A null limit: none.
+  async make(where: Where, name: string, limit: number | null): Promise<{ key: string; id: string }> {
     if (where === "openrouter") {
-      const r = await openRouter("POST", "/keys", { name, limit, limit_reset: "monthly", include_byok_in_limit: true });
+      const r = await openRouter("POST", "/keys", limit === null ? { name } : { name, limit, limit_reset: "monthly", include_byok_in_limit: true });
       return { key: r.key, id: r.data.hash };
     }
-    const r = await vercel("POST", "/v1/api-keys", { purpose: "ai-gateway", name, aiGatewayQuota: { limitAmount: limit, refreshPeriod: "monthly" } });
+    const r = await vercel("POST", "/v1/api-keys", { purpose: "ai-gateway", name, ...(limit === null ? {} : { aiGatewayQuota: { limitAmount: limit, refreshPeriod: "monthly" } }) });
     return { key: r.apiKeyString, id: r.apiKey.id };
   },
   // What is left of this month's limit, or null when the key is gone.
@@ -184,15 +195,15 @@ async function newKey(p: Person): Promise<{ key: string; baseUrl: string }> {
   if (p.status !== "active") throw Object.assign(new Error("This subscription has ended."), { status: 402 });
   const where = keysAt();
   let left = p.limit_usd;
-  if (p.key_hash && p.key_where) {
+  if (left !== null && p.key_hash && p.key_where) {
     const was = await keys.left(p.key_where, p.key_hash);
-    if (was !== null) left = Math.max(0, Math.min(p.limit_usd, was));
+    if (was !== null) left = Math.max(0, Math.min(left, was));
   }
   // Vercel's smallest budget is a dollar.
-  if (where === "vercel" && left < 1) throw Object.assign(new Error("This month's Tabellar+ allowance is used up. It comes back on the 1st."), { status: 402 });
+  if (where === "vercel" && left !== null && left < 1) throw Object.assign(new Error("This month's Tabellar+ allowance is used up. It comes back on the 1st."), { status: 402 });
   if (p.key_hash && p.key_where) await keys.remove(p.key_where, p.key_hash);
   set(p.id, { key_hash: null, key_where: null });
-  const made = await keys.make(where, `tabellar ${p.id}`, Math.floor(left * 100) / 100);
+  const made = await keys.make(where, `tabellar ${p.id}`, left === null ? null : Math.floor(left * 100) / 100);
   set(p.id, { key_hash: made.id, key_where: where });
   return { key: made.key, baseUrl: BASE_URL[where] };
 }
@@ -200,7 +211,7 @@ async function newKey(p: Person): Promise<{ key: string; baseUrl: string }> {
 // A key made in the middle of a month has the rest of that month's limit; from
 // the first of the next it has the whole.
 async function renewLimits(): Promise<void> {
-  for (const p of many("status = 'active' AND key_hash IS NOT NULL")) await keys.limit(p.key_where!, p.key_hash!, p.limit_usd);
+  for (const p of many("status = 'active' AND key_hash IS NOT NULL AND limit_usd IS NOT NULL")) await keys.limit(p.key_where!, p.key_hash!, p.limit_usd!);
 }
 
 // ── Servers ─────────────────────────────────────────────────────────────────
@@ -437,24 +448,36 @@ function isAdmin(req: IncomingMessage): boolean {
   return got.length === want.length && timingSafeEqual(Buffer.from(got), Buffer.from(want));
 }
 
+// A Tabellar++ server's link: its sign-in page, where the first passkey is
+// made with the code in it, and later the address it is opened at.
+const serverLink = (p: Person) => `https://${hostOf(p)}/?code=${derive("first", p.id)}`;
+
+// Everyone given a plan, and the codes not used yet, newest first.
 function overview() {
   const unused = db.prepare("SELECT * FROM gifts WHERE uses_left > 0 ORDER BY created_at DESC").all() as Gift[];
   return {
     keys: env("VERCEL_TOKEN") ? "Vercel" : env("OPENROUTER_MANAGEMENT_KEY") ? "OpenRouter" : null,
     servers: { used: many("plan = 'plusplus'").length, max: MAX_SERVERS },
     people: many("1 = 1 ORDER BY created_at DESC").map((p) => ({
-      id: p.id, plan: p.plan, status: p.status, limit: p.limit_usd, until: p.free_until, ends_at: p.ends_at, paid: !!p.subscription,
-      server: p.app ? `https://${hostOf(p)}` : null, using: !!p.key_hash || !!p.machine, error: p.error, created_at: p.created_at,
+      id: p.id, name: p.name, plan: p.plan, status: p.status, limit: p.limit_usd, until: p.free_until, ends_at: p.ends_at, paid: !!p.subscription,
+      link: p.app && p.status === "active" ? serverLink(p) : null, using: !!p.key_hash || !!p.machine, error: p.error, created_at: p.created_at,
     })),
-    codes: unused.map((g) => ({ id: g.code_hash.slice(0, 10), plan: g.plan, limit: g.limit_usd, months: g.months, created_at: g.created_at })),
+    codes: unused.map((g) => ({ id: g.code_hash.slice(0, 10), name: g.name, plan: g.plan, limit: g.limit_usd, months: g.months, created_at: g.created_at, link: g.code ? giftLink(g.code) : null })),
   };
 }
 
 async function adminCall(what: string, b: Record<string, unknown>): Promise<unknown> {
   const text = (v: unknown) => (v === undefined || v === null || v === "" ? undefined : String(v));
   if (what === "overview") return overview();
-  if (what === "codes") {
-    return gift(String(b.plan ?? ""), text(b.count) ?? "1", text(b.dollars), text(b.months)).map((code) => ({ code, link: `${env("PUBLIC_URL")}/#${code}` }));
+  // One link for one person. Tabellar+ is a code that works once, entered when
+  // Tabellar is installed; Tabellar++ is a server made now, opened from its link.
+  if (what === "make") {
+    const name = text(b.name)?.slice(0, 60) ?? null;
+    if (b.plan === "plusplus") {
+      const { person } = await invite("plusplus", text(b.dollars), text(b.months), name);
+      return { link: serverLink(one("id = ?", person.id)!) };
+    }
+    return { link: giftLink(gift(String(b.plan ?? ""), "1", text(b.dollars), text(b.months), name)[0]) };
   }
   if (what === "end") {
     const id = String(b.id ?? "");
@@ -468,7 +491,7 @@ async function adminCall(what: string, b: Record<string, unknown>): Promise<unkn
 
 // ── The service ─────────────────────────────────────────────────────────────
 
-const full =() => many("plan = 'plusplus'").length >= MAX_SERVERS;
+const full = () => many("plan = 'plusplus'").length >= MAX_SERVERS;
 
 async function bodyOf(req: IncomingMessage, max: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -520,7 +543,8 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/redeem") {
       const r = await redeem(String(JSON.parse((await bodyOf(req, 4096)).toString("utf8") || "{}").code ?? ""));
       if (!r) return json(404, { error: "That code is not right. Check it and try again." });
-      return json(200, { plan: r.person.plan, code: r.code });
+      const p = one("id = ?", r.person.id)!;
+      return json(200, { plan: p.plan, code: r.code, link: p.app ? serverLink(p) : null });
     }
     if (req.method === "POST" && (url.pathname === "/api/key" || url.pathname === "/api/status")) {
       const code = String(JSON.parse((await bodyOf(req, 4096)).toString("utf8") || "{}").code ?? "");
@@ -530,12 +554,20 @@ const server = createServer(async (req, res) => {
       if (!p) return json(404, { error: "That is not a Tabellar+ code, or the payment has not arrived yet." });
       if (url.pathname === "/api/status") {
         const left = p.status === "active" && p.key_hash && p.key_where ? await keys.left(p.key_where, p.key_hash).catch(() => null) : null;
-        return json(200, { plan: p.plan, status: p.status, ends_at: p.ends_at, limit: p.limit_usd, until: p.free_until, left, link: p.status === "active" && p.machine ? `https://${hostOf(p)}/?code=${derive("first", p.id)}` : null });
+        return json(200, { plan: p.plan, status: p.status, ends_at: p.ends_at, limit: p.limit_usd, until: p.free_until, left, link: p.status === "active" && p.machine ? serverLink(p) : null });
       }
       if (p.status !== "active") return json(402, { error: "This subscription has ended." });
       return json(200, { ...(await modelKey(p.id)), ...MODELS, ...(given ? { code: given.code } : {}) });
     }
     if (url.pathname === "/api/models") return json(200, { ...MODELS, telegram: !!env("TELEGRAM_MANAGER") });
+    if (url.pathname.startsWith("/g/")) {
+      const code = decodeURIComponent(url.pathname.slice(3));
+      const g = giftForm(code).length === 12 ? giftOf(code) : undefined;
+      const nonce = randomBytes(16).toString("base64");
+      return send(g ? 200 : 404, giftPage(nonce, g && { plan: g.plan, code: giftForm(code).match(/.{4}/g)!.join("-"), used: g.uses_left < 1 }), undefined, {
+        "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'`,
+      });
+    }
     // Caddy asks before it gets a certificate for a name.
     if (url.pathname === "/caddy") {
       const name = url.searchParams.get("domain") ?? "";
@@ -580,16 +612,16 @@ const server = createServer(async (req, res) => {
 const [command, argument] = process.argv.slice(2);
 if (command === "invite") {
   const { person, code } = await invite(argument ?? "", process.argv[4], process.argv[5]);
-  console.log(`${person.id}, up to $${person.limit_usd} a month${person.free_until ? `, until ${person.free_until.slice(0, 10)}` : ""}\n${env("PUBLIC_URL")}/start#${code}`);
+  console.log(`${person.id}, ${person.limit_usd === null ? "no limit" : `up to $${person.limit_usd} a month`}${person.free_until ? `, until ${person.free_until.slice(0, 10)}` : ""}\n${code}`);
 } else if (command === "gift") {
-  for (const code of gift(argument ?? "", process.argv[4] ?? "", process.argv[5], process.argv[6])) console.log(`${code}  ${env("PUBLIC_URL")}/#${code}`);
+  for (const code of gift(argument ?? "", process.argv[4] ?? "", process.argv[5], process.argv[6])) console.log(`${code}  ${giftLink(code)}`);
 } else if (command === "list") {
   for (const g of db.prepare("SELECT * FROM gifts WHERE uses_left > 0").all() as Gift[]) {
-    console.log(["gift", g.plan, "not used yet", `$${g.limit_usd}`, g.months ? `${g.months} months` : "", g.created_at.slice(0, 10)].join("\t"));
+    console.log(["gift", g.plan, g.name ?? "", "not used yet", g.limit_usd === null ? "no limit" : `$${g.limit_usd}`, g.months ? `${g.months} months` : "", g.created_at.slice(0, 10)].join("\t"));
   }
   for (const p of many("1 = 1")) {
     const paid = p.subscription ? "paid" : `free${p.free_until ? ` until ${p.free_until.slice(0, 10)}` : ""}`;
-    console.log([p.id, p.plan, p.status, `$${p.limit_usd}`, paid, p.app ?? "", p.ends_at ?? "", p.error ?? ""].join("\t"));
+    console.log([p.id, p.plan, p.name ?? "", p.status, p.limit_usd === null ? "no limit" : `$${p.limit_usd}`, paid, p.app ?? "", p.ends_at ?? "", p.error ?? ""].join("\t"));
   }
 } else if (command === "end") {
   const p = one("id = ?", argument ?? "");

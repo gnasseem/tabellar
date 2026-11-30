@@ -11,6 +11,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { totalmem } from "node:os";
 import { slotModel, modelKey, type ModelConfig, type Slot } from "./config.ts";
+import { borrow, borrowing } from "./lend.ts";
 
 type ChatMessage = {
   role: string;
@@ -56,7 +57,7 @@ export function isLocalModel(slot: Slot = "careful"): boolean {
 // Local models can take minutes on a long prompt, the first call also loads
 // the model into memory.
 export function modelTimeoutMs(slot: Slot = "careful"): number {
-  return isLocalModel(slot) ? 300_000 : 120_000;
+  return isLocalModel(slot) || borrowing() ? 300_000 : 120_000;
 }
 
 // Fail at once, with a message the interface can show, instead of retrying.
@@ -86,10 +87,16 @@ export async function chatCompletion(req: ChatRequest, signal?: AbortSignal): Pr
   const m = slotModel(req.slot ?? "careful");
   if (!m) throw new Error("No AI model is set up. Choose one in Settings, under Models.");
   if (m.format === "ollama") return ollama(m.baseUrl, m.model, req, signal);
+  // A Tabellar++ server asks the owner's Mac first while it is on (lend.ts).
+  const lent = borrowing() ? await borrow(req, signal) : null;
+  if (lent) return lent;
   const key = modelKey(m);
   if (!key) throw new Error("No API key is saved for the model. Add one in Settings, under Models.");
   return m.format === "anthropic" ? anthropic(m.baseUrl, m.model, key, req, signal) : openai(m, key, req, signal);
 }
+
+// A call lent to a Tabellar++ server, on this Mac's own Ollama.
+export const chatLocal = (baseUrl: string, model: string, req: ChatRequest, signal?: AbortSignal) => ollama(baseUrl, model, req, signal);
 
 // ── OpenAI-compatible (OpenAI, OpenRouter, Groq, Cerebras, ...) ─────────────
 

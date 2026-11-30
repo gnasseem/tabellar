@@ -47,14 +47,14 @@ Backups are the Droplet's (weekly, each kept 4 weeks). Microsoft's app needs `PU
 
 ## The dashboard
 
-`docker compose exec plus node plus/server.ts admin` prints its link, `PUBLIC_URL/admin#<secret>`; open it once and the browser keeps the secret. There: make codes for friends (plan, dollars a month, months, how many), see who has one and when they were last seen, end a person or a code not used yet. The secret is made from `MASTER`.
+`docker compose exec plus node plus/server.ts admin` prints its link, `PUBLIC_URL/admin#<secret>`; open it once and the browser keeps the secret. The same is in Tabellar's Settings, Plan, on a Mac whose Keychain holds the secret as `plus-admin`. There: a link for each friend (who it is for, the plan, the AI a month or no limit), everyone given one, and End. A Tabellar+ link opens `PUBLIC_URL/g/<code>`, which shows the one install line with the code in it (`TABELLAR_PLUS=<code>`, so Tabellar starts with the AI on); a Tabellar++ link is the new server's own, where the friend makes a passkey. The secret is made from `MASTER`.
 
 ## Commands
 
 In `plus/`, `docker compose exec plus node plus/server.ts` and:
 
-- `invite plus` or `invite plusplus`: a code without a payment, printed as a link. A free code can have its own monthly model limit in dollars and an end in months: `invite plus 1 6` costs at most $1 a month and stops after six months. A Tabellar+ code costs only its model use, about $0.50 a month for 160 emails a week on the Gemma models; a Tabellar++ code also takes a sixth of the machine.
-- `gift plus <how many>` or `gift plusplus <how many>`, with the same dollars and months: short codes (`XXXX-XXXX-XXXX`), one per friend, each good once, printed with a link to the front page that fills it in. Whoever enters one, on the front page or (for Tabellar+) in Tabellar's own code field, gets a code of their own as if invited. `gift plus 5 1 6`: five codes, $1 a month each, six months.
+- `invite plus` or `invite plusplus`: a code without a payment. A free code can have its own monthly model limit in dollars (`none`: no limit) and an end in months: `invite plus 1 6` costs at most $1 a month and stops after six months. A Tabellar+ code costs only its model use, about $0.50 a month for 160 emails a week on the Gemma models; a Tabellar++ code also takes a sixth of the machine.
+- `gift plus <how many>` or `gift plusplus <how many>`, with the same dollars and months: short codes (`XXXX-XXXX-XXXX`), one per friend, each good once, printed with their `PUBLIC_URL/g/<code>` link. Whoever enters one, on the front page or (for Tabellar+) in Tabellar's own code field, gets a code of their own as if invited. `gift plus 5 1 6`: five codes, $1 a month each, six months.
 - `list`, `end <id>`, `end <gift>` (a gift not used yet stops working).
 - `update tabellar-hosted`: every server on the new image, keeping its data (`update.sh` does this).
 

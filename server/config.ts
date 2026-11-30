@@ -77,6 +77,10 @@ export type Config = {
   microsoftClientId?: string;
   model?: ModelConfig;
   fastModel?: ModelConfig;
+  // A Tabellar++ server: use the owner's Mac's model while it is on (lend.ts).
+  borrow?: boolean;
+  // A Mac: the Tabellar++ server it lends its model to.
+  lendTo?: string;
 };
 
 export function slotModel(slot: Slot, config = loadConfig()): ModelConfig | undefined {

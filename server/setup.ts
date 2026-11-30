@@ -609,6 +609,7 @@ async function planState() {
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null);
   }
+  const lend = await import("./lend.ts");
   return {
     plan: plusplus ? "plusplus" : plus ? "plus" : "free",
     offered: !!PLUS_URL,
@@ -616,6 +617,9 @@ async function planState() {
     status: status && { active: status.status === "active", limit: status.limit ?? null, left: status.left ?? null, until: status.until ?? null },
     // The codes panel, only where the Tabellar+ dashboard's secret is kept.
     admin: !!PLUS_URL && !!secrets.get("plus-admin"),
+    // The owner's Mac's model: used here on Tabellar++, lent from a Mac.
+    borrow: process.env.TABELLAR_PUBLIC_URL ? lend.borrowState(new URL(process.env.TABELLAR_PUBLIC_URL).origin) : null,
+    lend: process.env.TABELLAR_PUBLIC_URL ? null : lend.lendState(),
   };
 }
 
@@ -623,7 +627,7 @@ async function planState() {
 async function planAdmin(what: string, body: Record<string, unknown>): Promise<unknown> {
   const secret = secrets.get("plus-admin");
   if (!PLUS_URL || !secret) throw new Error("Codes are managed from the Mac that runs Tabellar+.");
-  if (!["overview", "codes", "end"].includes(what)) throw new Error("Unknown");
+  if (!["overview", "make", "end"].includes(what)) throw new Error("Unknown");
   const r = await fetch(`${PLUS_URL}/api/admin/${what}`, { method: "POST", signal: AbortSignal.timeout(60_000), headers: { Authorization: `Bearer ${secret}` }, body: JSON.stringify(body) });
   const d = (await r.json().catch(() => ({}))) as { error?: string };
   if (!r.ok) throw new Error(d.error ?? "Tabellar+ could not be reached. Try again in a minute.");
@@ -695,6 +699,16 @@ export async function handleSetup(req: Request, path: string): Promise<Response>
     }
 
     if (path === "/plan" && req.method === "GET") return json(await planState());
+    if (path === "/plan/borrow" && req.method === "POST") {
+      if (!process.env.TABELLAR_PUBLIC_URL) return json({ error: "Only on Tabellar++." }, 400);
+      (await import("./lend.ts")).setBorrow(!!body.on, !!body.fresh);
+      return json(await planState());
+    }
+    if (path === "/plan/lend" && req.method === "POST") {
+      if (process.env.TABELLAR_PUBLIC_URL) return json({ error: "Only on a Mac." }, 400);
+      (await import("./lend.ts")).lendTo(typeof body.link === "string" && body.link ? body.link : null);
+      return json(await planState());
+    }
     if (path.startsWith("/plan/admin/") && req.method === "POST") return json(await planAdmin(path.slice("/plan/admin/".length), body));
 
     if (path === "/model" && req.method === "POST") {
