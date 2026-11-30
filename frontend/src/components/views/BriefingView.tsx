@@ -272,16 +272,26 @@ export default function BriefingView() {
 
   if (reading) return <ReaderById emailId={reading} onClose={() => (setReading(null), load())} />;
 
+  // An answer that picks one of a draft's open choices says which, in its
+  // own words: "Send: I can send them tonight", never a bare Yes.
+  const wordsOf = (n: Line) => {
+    const open = n.shows ? blocksOf(n.shows).find((b) => !("text" in b) && b.choice.length > 1) : undefined;
+    return (o: Answer) => {
+      const c = open && !("text" in open) ? open.choice.find((x) => x.label === o.label) : undefined;
+      if (!c || o.sends === undefined) return o.label;
+      return `${choicesOf(o.sends).length ? "" : "Send: "}${c.text}`;
+    };
+  };
   const answers = (n: Line, on: boolean) => (
     <div className="flex flex-wrap items-center gap-1.5">
       {n.options.map((o, i) => (
         <button
           key={o.pick}
-          className={`btn btn-sm max-w-[240px] ${i === 0 && !LETS_GO.test(o.label) ? (on ? "btn-pri" : "") : "btn-plain"}`}
+          className={`btn btn-sm max-w-[320px] ${i === 0 && !LETS_GO.test(o.label) ? (on ? "btn-pri" : "") : "btn-plain"}`}
           title={o.sends ? "Sends the text above" : o.label}
           onClick={(e) => (e.stopPropagation(), void answer(n, o))}
         >
-          <span className="truncate">{o.label}</span>
+          <span className="truncate">{wordsOf(n)(o)}</span>
           {on && <kbd className="ml-1.5 hidden text-[10.5px] opacity-60 md:inline">{i + 1}</kbd>}
         </button>
       ))}
@@ -315,7 +325,7 @@ export default function BriefingView() {
           <div className="min-w-0 flex-1">
             <p className="flex min-w-0 items-baseline gap-2">
               <span className="truncate text-[14px] font-[650] text-ink">{n.who}</span>
-              {n.subject && n.about && <span className="hidden min-w-0 truncate text-[12.5px] text-ink3 sm:inline">{n.subject}</span>}
+              {n.about && !/^((re|fwd?):\s*)*(\(no subject\))?$/i.test(n.subject.trim()) && <span className="hidden min-w-0 truncate text-[12.5px] text-ink3 sm:inline">{n.subject}</span>}
             </p>
             <p className="text-[12px] text-ink3">{[TAG[n.kind], when].filter(Boolean).join(", ")}</p>
           </div>

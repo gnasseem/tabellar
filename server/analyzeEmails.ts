@@ -39,6 +39,7 @@ import { getEnv } from "./config.ts";
 import { ModelDown, processFullEmail, UnreadableAnswer } from "./ai.ts";
 import { isLocalModel } from "./llm.ts";
 import { allPrefs, correspondents, pick, profileContext } from "./profile.ts";
+import { statusOnly } from "./persona.ts";
 import { readWithoutModel, writtenTo } from "./senders.ts";
 import { labelsBySender, labelsForPrompt, userLabels } from "./labels.ts";
 import { calendarAccount, type LinkedEvent } from "./providers.ts";
@@ -248,7 +249,9 @@ export async function analyzeEmailsForUser(
       );
 
       modelStatus.error = null;
-      const finalCategory = result.category;
+      // An application received, or being reviewed, asks nothing of the user,
+      // whatever a small model made of it.
+      const finalCategory = result.category === "action-required" && statusOnly(`${subject}\n${body.slice(0, 1500)}`) ? "important" : result.category;
       const extraLabels = [...(result.tags || []), ...bySender(email)];
 
       rowBuffer.push({

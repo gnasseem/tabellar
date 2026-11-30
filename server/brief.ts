@@ -22,6 +22,7 @@ import { normalizeLevel } from "./policy.ts";
 import { followupList } from "./followups.ts";
 import { inQuietHours, notify, wallClock, minutes, type Hours } from "./notify.ts";
 import { allPrefs, displayName, namesOf, pick, stops } from "./profile.ts";
+import { statusOnly } from "./persona.ts";
 
 const HANDLED_MAX = 200;
 const ASKS_DAYS = 3;
@@ -248,10 +249,10 @@ export async function brief(userId: string, { all: every = false } = {}): Promis
   for (const e of asks) {
     const thread = String(e.thread_id || e.id);
     const p = (Array.isArray(e.email_processed) ? e.email_processed[0] : e.email_processed) as Row | null;
-    if (p?.calendar || actedOn.has(String(e.id)) || askedIn.has(thread) || (lastSent.get(thread) ?? "") > String(e.received_at)) continue;
+    if (p?.calendar || actedOn.has(String(e.id)) || askedIn.has(thread) || (lastSent.get(thread) ?? "") > String(e.received_at) || statusOnly(`${e.subject ?? ""}\n${p?.summary ?? ""}`)) continue;
     askedIn.add(thread);
     listed.add(String(e.id));
-    all.push({ key: `asks:${e.id}`, kind: "asks", who: displayName(e.sender as string, String(e.sender_email ?? "")), text: "Asks you, and nothing is drafted", about: String(p?.summary || ""), subject: String(e.subject || "(no subject)"), email_id: String(e.id), id: String(e.id), rank: matters(e.sender_email) ? 2 : 3.2, at: String(e.received_at) });
+    all.push({ key: `asks:${e.id}`, kind: "asks", who: displayName(e.sender as string, String(e.sender_email ?? "")), text: "Answer it yourself, or have Tabellar draft a reply?", about: String(p?.summary || ""), subject: String(e.subject || "(no subject)"), email_id: String(e.id), id: String(e.id), rank: matters(e.sender_email) ? 2 : 3.2, at: String(e.received_at) });
   }
   for (const n of all) if (n.email_id && place.get(n.email_id) === "first") n.rank = -1;
   // A bare address is a person's or company's name where one is known.

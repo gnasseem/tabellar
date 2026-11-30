@@ -97,6 +97,12 @@ const TOPICS: Record<Topic, RegExp> = {
   admin: /\b(form|deadline|registration|register|enrol(l)?ment|visa|housing|lease|contract|sign(ature)?|document[s]?|paperwork|application form|due by|submit by)\b/i,
 };
 
+// A status note about an application or a request: received, under review,
+// will be in touch. Nothing in it waits on the user unless it also asks.
+const STATUS = /\b(thank you for (applying|your application|your interest)|we (have )?received your (application|request|submission)|(is|are) (currently )?reviewing your (application|profile)|will (be in touch|contact you|get back to you|reach out)|your application (has been|was) (received|submitted)|application (received|confirmation))\b/i;
+const ASKS = /\b(please (complete|schedule|book|confirm|reply|respond|submit|sign|select|choose)|complete (the|your|this) (assessment|form|test|questionnaire)|schedule (an|your|a time)|book a (time|slot)|let us know|can you|could you|would you|are you available)\b/i;
+export const statusOnly = (text: string) => STATUS.test(text) && !ASKS.test(text);
+
 export type Kinds = { group: Group; topics: Topic[] };
 
 // What kind of sender this is and what it is about, in code.

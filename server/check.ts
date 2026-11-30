@@ -2186,6 +2186,9 @@ ok("a sender and its topics are told apart in code, and what the user said for t
   assert.equal(persona.handling(p1, { group: "known", topics: ["money"] }), "draft");
   assert.equal(persona.handling(p1, { group: "new", topics: [] }), null);
   assert.equal(persona.handling(null, hiring), null);
+  assert.ok(persona.statusOnly("Orac is reviewing your application and will contact you within 7 business days."));
+  assert.ok(!persona.statusOnly("Thank you for applying. Please complete the assessment by Friday."));
+  assert.ok(!persona.statusOnly("Can you send the slides before Thursday?"));
 });
 ok("a Brief starts at its time, and counts from that time the day before", () => {
   const s = briefSettings({ time: "08:30", length: "endless", sections: ["handled", "nope"], tone: "rude" });
