@@ -8,9 +8,9 @@
 //   node plus/server.ts invite <plan> [dollars] [months]
 //                                          a code without paying (plus, plusplus), with its
 //                                          own monthly limit and, if given, an end
-//   node plus/server.ts gift <plan> <uses> [dollars] [months]
-//                                          one short code for friends, good for that many
-//   node plus/server.ts end <id or gift>   end a subscription, or a gift's last uses
+//   node plus/server.ts gift <plan> <how many> [dollars] [months]
+//                                          short codes for friends, each good once
+//   node plus/server.ts end <id or gift>   end a subscription, or a gift not yet used
 //   node plus/server.ts list
 //   node plus/server.ts update <image>     every server to a new image
 //   node plus/server.ts check              asserts, against fakes
@@ -91,18 +91,20 @@ async function invite(plan: string, dollars?: string, months?: string): Promise<
   return { person, code };
 }
 
-// A gift: one short code to hand to friends, good for a number of people. Each
-// who enters it gets a code of their own, as if invited, and one use is gone.
+// A gift: a short code to hand to a friend, good once. Whoever enters it gets
+// a code of their own, as if invited, and the gift is gone.
 const GIFT_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const giftForm = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, "");
-function gift(plan: string, uses: string, dollars?: string, months?: string): string {
+function gift(plan: string, howMany: string, dollars?: string, months?: string): string[] {
   const t = terms(plan, dollars, months);
-  const count = Number(uses);
-  if (!(Number.isInteger(count) && count > 0 && count <= 100)) throw new Error("Uses is a whole number, 1 to 100.");
-  const letters = [...randomBytes(12)].map((b) => GIFT_LETTERS[b & 31]).join("");
-  db.prepare("INSERT INTO gifts (code_hash, plan, uses_left, limit_usd, months, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-    .run(hash(letters), t.plan, count, t.limit, t.months, new Date().toISOString());
-  return letters.match(/.{4}/g)!.join("-");
+  const count = Number(howMany || "1");
+  if (!(Number.isInteger(count) && count > 0 && count <= 100)) throw new Error("How many is a whole number, 1 to 100.");
+  return Array.from({ length: count }, () => {
+    const letters = [...randomBytes(12)].map((b) => GIFT_LETTERS[b & 31]).join("");
+    db.prepare("INSERT INTO gifts (code_hash, plan, uses_left, limit_usd, months, created_at) VALUES (?, ?, 1, ?, ?, ?)")
+      .run(hash(letters), t.plan, t.limit, t.months, new Date().toISOString());
+    return letters.match(/.{4}/g)!.join("-");
+  });
 }
 const giftOf = (code: string) => db.prepare("SELECT * FROM gifts WHERE code_hash = ?").get(hash(giftForm(code))) as Gift | undefined;
 async function redeem(code: string, only?: Plan): Promise<{ person: Person; code: string } | undefined> {
@@ -111,7 +113,7 @@ async function redeem(code: string, only?: Plan): Promise<{ person: Person; code
   if (!g) return undefined;
   if (only && g.plan !== only) throw refused(400, `This code is for Tabellar++, which runs in a browser. Open ${env("PUBLIC_URL")} and enter it there.`);
   if (db.prepare("UPDATE gifts SET uses_left = uses_left - 1 WHERE code_hash = ? AND uses_left > 0").run(g.code_hash).changes !== 1) {
-    throw refused(404, "This code has been used up.");
+    throw refused(404, "This code has already been used.");
   }
   try {
     return await invite(g.plan, String(g.limit_usd), g.months === null ? undefined : String(g.months));
@@ -483,8 +485,9 @@ const server = createServer(async (req, res) => {
       if (!many("app IS NOT NULL").some((p) => hostOf(p) === host)) return send(400, page("Sign-in", "<h1>That sign-in did not begin here</h1>"));
       return send(302, "", "text/plain", { Location: `https://${host}/oauth/callback?${url.searchParams}` });
     }
-    if (url.pathname === "/") {
-      return send(200, checkoutPage({ open: env("OPEN") === "1", full: full(), token: env("PADDLE_CLIENT_TOKEN"), sandbox: env("PADDLE_SANDBOX") === "1", plus: env("PADDLE_PRICE_PLUS"), plusplus: env("PADDLE_PRICE_PLUSPLUS") }));
+    if (url.pathname === "/" || url.pathname === "/plus" || url.pathname === "/plusplus") {
+      const pick = url.pathname === "/" ? undefined : (url.pathname.slice(1) as Plan);
+      return send(200, checkoutPage({ pick, full: full(), token: env("PADDLE_CLIENT_TOKEN"), sandbox: env("PADDLE_SANDBOX") === "1", plus: env("PADDLE_PRICE_PLUS"), plusplus: env("PADDLE_PRICE_PLUSPLUS") }));
     }
     if (url.pathname === "/start") {
       const nonce = randomBytes(16).toString("base64");
@@ -506,11 +509,10 @@ if (command === "invite") {
   const { person, code } = await invite(argument ?? "", process.argv[4], process.argv[5]);
   console.log(`${person.id}, up to $${person.limit_usd} a month${person.free_until ? `, until ${person.free_until.slice(0, 10)}` : ""}\n${env("PUBLIC_URL")}/start#${code}`);
 } else if (command === "gift") {
-  const code = gift(argument ?? "", process.argv[4] ?? "", process.argv[5], process.argv[6]);
-  console.log(`${code}\n${env("PUBLIC_URL")}/#${code}`);
+  for (const code of gift(argument ?? "", process.argv[4] ?? "", process.argv[5], process.argv[6])) console.log(`${code}  ${env("PUBLIC_URL")}/#${code}`);
 } else if (command === "list") {
   for (const g of db.prepare("SELECT * FROM gifts WHERE uses_left > 0").all() as Gift[]) {
-    console.log(["gift", g.plan, `${g.uses_left} left`, `$${g.limit_usd}`, g.months ? `${g.months} months` : "", g.created_at.slice(0, 10)].join("\t"));
+    console.log(["gift", g.plan, "not used yet", `$${g.limit_usd}`, g.months ? `${g.months} months` : "", g.created_at.slice(0, 10)].join("\t"));
   }
   for (const p of many("1 = 1")) {
     const paid = p.subscription ? "paid" : `free${p.free_until ? ` until ${p.free_until.slice(0, 10)}` : ""}`;

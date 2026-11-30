@@ -14,14 +14,20 @@ export function page(title: string, body: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>${STYLE}</style></head><body><main>${body}</main></body></html>`;
 }
 
-export function checkoutPage(o: { open: boolean; full: boolean; token: string; sandbox: boolean; plus: string; plusplus: string }): string {
-  const buy = (plan: string, price: string, closed: boolean) => (o.open && o.token && price && !closed ? `<button data-price="${price}">Choose ${plan}</button>` : `<button disabled>${closed ? "Full for now" : "By invitation for now"}</button>`);
+const SITE = "https://gnasseem.github.io/tabellar";
+
+// The front page. At /plus or /plusplus, that plan's checkout opens at once.
+export function checkoutPage(o: { full: boolean; token: string; sandbox: boolean; plus: string; plusplus: string; pick?: "plus" | "plusplus" }): string {
+  const selling = !!o.token;
+  const buy = (plan: string, id: string, price: string, closed: boolean) =>
+    `<p class="price" data-cost="${price}"></p>` +
+    (selling && price && !closed ? `<button data-price="${price}" data-plan="${id}">Choose ${plan}</button>` : `<button disabled>${closed ? "Full for now" : "Soon"}</button>`);
   return page(
     "Tabellar+",
     `<h1>Tabellar+ and Tabellar++</h1><p>Tabellar is free, and all of it stays free. These are for what needs someone else's computer.</p>
 <div class="plans">
-<div class="plan"><h2>Tabellar+</h2><p>Tabellar on your own computer, with the AI included. No API key. Your mail goes from your computer to the model, at companies that keep none of it, and not through us.</p>${buy("Tabellar+", o.plus, false)}</div>
-<div class="plan"><h2>Tabellar++</h2><p>Everything in Tabellar+, on a server of your own that works with your computer off, opened from any browser with a passkey. For Outlook, iCloud, Fastmail, Yahoo, and Gmail with an app password.</p>${buy("Tabellar++", o.plusplus, o.full)}</div>
+<div class="plan"><h2>Tabellar+</h2><p>Tabellar on your own computer, with the AI included. No API key. Your mail goes from your computer to the model, at companies that keep none of it, and not through us.</p>${buy("Tabellar+", "plus", o.plus, false)}</div>
+<div class="plan"><h2>Tabellar++</h2><p>Everything in Tabellar+, on a server of your own that works with your computer off, opened from any browser with a passkey. For Outlook, iCloud, Fastmail, Yahoo, and Gmail with an app password.</p>${buy("Tabellar++", "plusplus", o.plusplus, o.full)}</div>
 </div>
 <div class="plan"><h2>Have a code?</h2><p>A code from a friend gives you either plan for free.</p>
 <form id="redeem"><input id="gift" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" aria-label="Your code"><button>Use it</button></form><p id="said" class="small" role="status"></p></div>
@@ -41,9 +47,9 @@ form.onsubmit = async (e) => {
 };
 </script>
 <p class="small">Tabellar++ keeps your mail on a server we look after, backed up daily for 7 days; your sign-ins there are encrypted. We do not read your mail, but nothing technical would stop whoever looks after that server. When you leave, the server stays 30 days so you can move out, then it is deleted, and its backups within 7 days.</p>
-<p class="small"><a href="https://github.com/gnasseem/tabellar">Tabellar is open source.</a></p>
+<p class="small">Monthly, cancel any time. Payments are handled by Paddle. <a href="${SITE}/terms.html">Terms and refunds</a> · <a href="${SITE}/privacy.html">Privacy</a> · <a href="https://github.com/gnasseem/tabellar">Tabellar is open source</a></p>
 ${
-  o.open && o.token
+  selling
     ? `<script src="https://cdn.paddle.com/paddle/v2/paddle.js"></script><script>
 ${o.sandbox ? 'Paddle.Environment.set("sandbox");' : ""}Paddle.Initialize({ token: ${JSON.stringify(o.token)} });
 const b64 = (b) => btoa(String.fromCharCode(...b)).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
@@ -54,6 +60,13 @@ for (const b of document.querySelectorAll("[data-price]")) b.onclick = async () 
   try { localStorage.setItem("tabellar-code", code); } catch {}
   Paddle.Checkout.open({ items: [{ priceId: b.dataset.price, quantity: 1 }], customData: { code_hash: [...sum].map((x) => x.toString(16).padStart(2, "0")).join("") }, settings: { successUrl: location.origin + "/start#" + code } });
 };
+// Prices as Paddle has them, in the visitor's currency.
+for (const p of document.querySelectorAll("[data-cost]")) if (p.dataset.cost) {
+  Paddle.PricePreview({ items: [{ priceId: p.dataset.cost, quantity: 1 }] })
+    .then((r) => { const line = r.data.details.lineItems[0]; p.textContent = line.formattedTotals.total + (line.price && line.price.billingCycle ? " a " + line.price.billingCycle.interval : ""); })
+    .catch(() => {});
+}
+${o.pick ? `document.querySelector('[data-plan="${o.pick}"]')?.click();` : ""}
 </script>`
     : ""
 }`,

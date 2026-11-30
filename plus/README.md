@@ -27,8 +27,7 @@ docker compose up -d --build
 | `VERCEL_TOKEN`, `VERCEL_TEAM` | a Vercel access token and the team id (`team_...`) whose AI Gateway credit pays. Vercel's Hobby plan is for non-commercial use: free codes only, until the team is on Pro |
 | `OPENROUTER_MANAGEMENT_KEY` | where keys are made without `VERCEL_TOKEN`. A key stays where it was made |
 | `IMAGE` | `tabellar-hosted`; `MAX_SERVERS`, 6 by default |
-| `PADDLE_WEBHOOK_SECRET`, `PADDLE_CLIENT_TOKEN`, `PADDLE_PRICE_PLUS`, `PADDLE_PRICE_PLUSPLUS`, `PADDLE_SANDBOX=1` | payments, with the webhook at `/paddle` and the `subscription.*` events |
-| `OPEN=1` | anyone can pay; without it, invitations only |
+| `PADDLE_WEBHOOK_SECRET`, `PADDLE_CLIENT_TOKEN`, `PADDLE_PRICE_PLUS`, `PADDLE_PRICE_PLUSPLUS`, `PADDLE_SANDBOX=1` | payments, with the webhook at `/paddle` and the `subscription.*` events. Once set, anyone can pay, and `PUBLIC_URL/plus` and `PUBLIC_URL/plusplus` open that plan's checkout; without them the plans say Soon and only codes work |
 | `TELEGRAM_MANAGER`, `TELEGRAM_MANAGER_TOKEN` | the bot that makes Telegram bots in one tap: its username and token, with "Bot management" turned on in BotFather. Its webhook is `/telegram` |
 
 Backups are the machine's (Hetzner's daily backups keep 7). Microsoft's app needs `PUBLIC_URL/oauth/microsoft` as a redirect URI. Tabellar offers Tabellar+ when `PLUS_URL` in `server/config.ts` is set.
@@ -38,8 +37,8 @@ Backups are the machine's (Hetzner's daily backups keep 7). Microsoft's app need
 In `plus/`, `docker compose exec plus node plus/server.ts` and:
 
 - `invite plus` or `invite plusplus`: a code without a payment, printed as a link. A free code can have its own monthly model limit in dollars and an end in months: `invite plus 1 6` costs at most $1 a month and stops after six months. A Tabellar+ code costs only its model use, about $0.50 a month for 160 emails a week on the Gemma models; a Tabellar++ code also takes a sixth of the machine.
-- `gift plus <uses>` or `gift plusplus <uses>`, with the same dollars and months: one short code (`XXXX-XXXX-XXXX`) for friends, good for that many people, printed with a link to the front page that fills it in. Each who enters it, on the front page or (for Tabellar+) in Tabellar's own code field, gets a code of their own as if invited. `gift plus 5 1 6`: five friends, $1 a month each, six months.
-- `list`, `end <id>`, `end <gift>` (its uses left are gone; those who used it keep theirs).
+- `gift plus <how many>` or `gift plusplus <how many>`, with the same dollars and months: short codes (`XXXX-XXXX-XXXX`), one per friend, each good once, printed with a link to the front page that fills it in. Whoever enters one, on the front page or (for Tabellar+) in Tabellar's own code field, gets a code of their own as if invited. `gift plus 5 1 6`: five codes, $1 a month each, six months.
+- `list`, `end <id>`, `end <gift>` (a gift not used yet stops working).
 - `update tabellar-hosted`, after `git pull` and the `docker build` above: every server on the new image, keeping its data.
 
 ```bash

@@ -264,9 +264,17 @@ export async function check(t: Parts): Promise<void> {
   });
   const pages = [await fetch(`${base}/`), await fetch(`${base}/start`), await fetch(`${base}/nothing`)];
   const front = await pages[0].text();
-  ok("until it is opened, nobody can pay", () => {
+  process.env.PADDLE_CLIENT_TOKEN = "live_token";
+  const selling = await (await fetch(`${base}/`)).text();
+  const plusLink = await (await fetch(`${base}/plus`)).text();
+  const plusplusLink = await (await fetch(`${base}/plusplus`)).text();
+  delete process.env.PADDLE_CLIENT_TOKEN;
+  ok("with Paddle set up anyone can pay, and each plan has a link that opens its checkout", () => {
     assert.deepEqual(pages.map((r) => r.status), [200, 200, 404]);
-    assert.ok(!front.includes("paddle.js") && front.includes("By invitation for now"));
+    assert.ok(!front.includes("paddle.js") && front.includes(">Soon<"));
+    assert.ok(selling.includes("paddle.js") && selling.includes('data-price="pri_plus"') && selling.includes('data-price="pri_plusplus"'));
+    assert.ok(!selling.includes("[data-plan="));
+    assert.ok(plusLink.includes(`[data-plan="plus"]`) && plusplusLink.includes(`[data-plan="plusplus"]`));
   });
   const gift = await t.invite("plus", "0.75", "1");
   const giftKey = await post("/api/key", { code: gift.code });
@@ -285,23 +293,25 @@ export async function check(t: Parts): Promise<void> {
     assert.deepEqual(wrong.map((r) => r.status), ["rejected", "rejected", "rejected"]);
   });
   const friends = t.gift("plus", "2", "1", "6");
-  const inApp = await post("/api/key", { code: friends.toLowerCase() });
-  const onPage = await post("/api/redeem", { code: friends.replaceAll("-", " ") });
+  const inApp = await post("/api/key", { code: friends[0].toLowerCase() });
+  const onPage = await post("/api/redeem", { code: friends[1].replaceAll("-", " ") });
   const ownCode = await post("/api/key", { code: onPage.body.code });
-  const usedUp = await post("/api/redeem", { code: friends });
+  const usedUp = await post("/api/redeem", { code: friends[0] });
   const unknownGift = await post("/api/redeem", { code: "AAAA-BBBB-CCCC" });
-  const servers = t.gift("plusplus", "1");
+  const [servers] = t.gift("plusplus", "");
   const serverInApp = await post("/api/key", { code: servers });
   const serverOnPage = await post("/api/redeem", { code: servers });
   const badGifts = [() => t.gift("plus", "0"), () => t.gift("plus", "101"), () => t.gift("free", "1")].map((f) => { try { f(); return "made"; } catch { return "refused"; } });
-  ok("one code for friends: each who enters it gets a code of their own, until its uses are gone", () => {
-    assert.match(friends, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  ok("a code for a friend works once, and gives them a code of their own", () => {
+    assert.equal(friends.length, 2);
+    assert.notEqual(friends[0], friends[1]);
+    assert.match(friends[0], /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
     assert.equal(inApp.status, 200);
     assert.ok(inApp.body.key && inApp.body.code.length >= 32);
     assert.equal(t.one("code_hash = ?", t.hash(inApp.body.code)).free_until !== null, true);
     assert.deepEqual([onPage.status, onPage.body.plan, ownCode.status], [200, "plus", 200]);
     assert.notEqual(onPage.body.code, inApp.body.code);
-    assert.deepEqual([usedUp.status, usedUp.body.error], [404, "This code has been used up."]);
+    assert.deepEqual([usedUp.status, usedUp.body.error], [404, "This code has already been used."]);
     assert.equal(unknownGift.status, 404);
     assert.equal(serverInApp.status, 400);
     assert.match(serverInApp.body.error, /for Tabellar\+\+/);
