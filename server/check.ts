@@ -1150,14 +1150,21 @@ await sentMail("tracked", "Eve <eve@uni.example>", "Hi Eve,\n\nHope all is well.
 await sentMail("later", "Flo <flo@uni.example>", "Will you be there?", null, 4);
 await sentMail("replied", "Gus <gus@uni.example>", "Did the payment go through?", null, 4);
 await db.from("emails").insert({ user_id: ruleUser, gmail_id: "fu-gus", thread_id: "replied", sender_email: "gus@uni.example", subject: "Re: About replied", label_ids: ["INBOX"], received_at: ago(1) });
-const { data: sentIds } = await db.from("emails").select("id, thread_id").eq("user_id", ruleUser).in("thread_id", ["tracked", "later", "replied"]).contains("label_ids", ["SENT"]);
+await sentMail("elsewhere", "Hal <hal@uni.example>", "Can you share the slides?", true, 4);
+await indexMail(ruleUser, ruleAccount!.id as string, [nlHdr("fu-hal", "Hal <hal@uni.example>", { at: ago(1), thread_id: "hal-new" })], new Set(["me@example.com"]));
+await sentMail("ivy-old", "Ivy <ivy@uni.example>", "Could you review my draft?", true, 6);
+await sentMail("ivy-new", "Ivy <ivy@uni.example>", "Thanks, all clear now.", false, 3);
+await sentMail("nudged", "Jo <jo@uni.example>", "Is the contract signed?", true, 5);
+const { data: sentIds } = await db.from("emails").select("id, thread_id").eq("user_id", ruleUser).in("thread_id", ["tracked", "later", "replied", "nudged"]).contains("label_ids", ["SENT"]);
 for (const e of sentIds ?? []) {
   const later = e.thread_id === "later";
   await db.from("follow_up_reminders").insert({
-    user_id: ruleUser, email_id: e.id, thread_id: e.thread_id, recipient_email: `${String(e.thread_id) === "tracked" ? "eve" : later ? "flo" : "gus"}@uni.example`,
+    user_id: ruleUser, email_id: e.id, thread_id: e.thread_id, recipient_email: `${({ tracked: "eve", later: "flo", replied: "gus", nudged: "jo" } as Record<string, string>)[String(e.thread_id)]}@uni.example`,
     subject: `About ${e.thread_id}`, remind_at: ago(1), status: later ? "snoozed" : "waiting", snooze_until: later ? new Date(Date.now() + 86_400_000).toISOString() : null,
+    ...(e.thread_id === "nudged" ? { created_at: ago(4) } : {}),
   });
 }
+await db.from("emails").insert({ user_id: ruleUser, gmail_id: "fu-jo-again", thread_id: "nudged", account_id: ruleAccount!.id, subject: "Re: About nudged", recipients: "Jo <jo@uni.example>", body_text: "Just checking in on this.", label_ids: ["SENT"], received_at: ago(1), awaits_reply: true });
 const listed = await fu.followupList(ruleUser);
 const { data: gus } = await db.from("follow_up_reminders").select("status").eq("user_id", ruleUser).eq("thread_id", "replied").single();
 ok("Follow-ups: what asks a person something, two days on, unanswered, not muted, not to the user's own alias, and reminders not put off or answered", () => {
@@ -1167,6 +1174,11 @@ ok("Follow-ups: what asks a person something, two days on, unanswered, not muted
   assert.equal(fu.askedOf("Dear Prof.\nI attached my CV for the position."), "I attached my CV for the position.");
   assert.equal(fu.askedOf("Hi Ana,\n\nI am away this week and\nwill be in Paris next term. Could we\nmeet after that?\n\nBest"), "Could we meet after that?");
   assert.equal(gus?.status, "replied", "a reminder whose thread got an answer is marked replied");
+});
+const { data: jo } = await db.from("follow_up_reminders").select("status").eq("user_id", ruleUser).eq("thread_id", "nudged").single();
+ok("Follow-ups: a reminder ends when the user writes in its thread again, and a person who wrote since in another thread, or was written to again since, is not chased", () => {
+  assert.equal(jo?.status, "nudged");
+  assert.ok(!listed.some((x) => ["elsewhere", "ivy-old", "ivy-new", "nudged"].includes(x.thread_id)));
 });
 
 // The same failures through the configured model: what it says is printed,
@@ -1520,6 +1532,11 @@ ok("a read receipt is asked for only when the user did", () => {
   assert.match(receiptGot, /^Disposition-Notification-To: .*me@fake\.example/m);
   assert.ok(!/Disposition-Notification-To/i.test(forwardGot));
 });
+// Everything else with Bo happened before the budget email, so only the
+// receipt came after it.
+const boBefore = new Date(Date.now() - 4 * 86_400_000).toISOString();
+await db.from("emails").update({ received_at: boBefore }).eq("user_id", mailUser).or("recipients.ilike.%bo@people.example%,sender_email.eq.bo@people.example");
+await db.from("mail_index").update({ at: boBefore }).eq("user_id", mailUser);
 await db.from("emails").update({ received_at: new Date(Date.now() - 3 * 86_400_000).toISOString() }).eq("user_id", mailUser).eq("gmail_id", budgetId);
 put("INBOX", [
   "Message-ID: <mdn@people.example>", `In-Reply-To: <${budgetId}>`, `References: <${budgetId}>`, "From: Bo <bo@people.example>", "To: me@fake.example", "Subject: Read: Budget",

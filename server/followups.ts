@@ -7,7 +7,9 @@
 //     (one fast-model call per sent email, kept in emails.awaits_reply),
 //   - it went to a person: not the user, not a no-reply, list or service
 //     address (senders.ts tells a list from its headers),
-//   - nobody has written in the thread since, and it is not tracked already,
+//   - nobody has written in the thread since, the person has not written to
+//     the user in any thread since, the user has not written to them again
+//     since, and it is not tracked already,
 //   - no preference rules out follow-ups with that address.
 
 import { db } from "./db.ts";
@@ -102,6 +104,27 @@ async function lastAnswers(userId: string, threads: string[]): Promise<Map<strin
   return out;
 }
 
+// When each address last wrote to the user, in any thread: an answer often
+// comes as a new email, not in the thread.
+async function lastFrom(userId: string, addresses: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (let i = 0; i < addresses.length; i += 300) {
+    const some = addresses.slice(i, i + 300);
+    const [{ data }, { data: receipts }] = await Promise.all([
+      db.from("mail_index").select("gmail_id, from_addr, at").eq("user_id", userId).eq("sent", false).in("from_addr", some),
+      db.from("emails").select("gmail_id").eq("user_id", userId).eq("is_receipt", true).in("sender_email", some),
+    ]);
+    // A read receipt says it was seen, not answered.
+    const skip = new Set((receipts ?? []).map((r) => String(r.gmail_id)));
+    for (const r of data ?? []) {
+      if (skip.has(String(r.gmail_id))) continue;
+      const a = String(r.from_addr).toLowerCase();
+      if (String(r.at) > (out.get(a) ?? "")) out.set(a, String(r.at));
+    }
+  }
+  return out;
+}
+
 // The newest sent email of each unanswered, untracked thread from the window,
 // with who it went to. Shared by the judging and the list.
 async function candidates(userId: string): Promise<{ sent: Sent; to: { email: string; name: string } }[]> {
@@ -123,12 +146,19 @@ async function candidates(userId: string): Promise<{ sent: Sent; to: { email: st
   if (!threads.length) return [];
 
   const answeredAfter = await lastAnswers(userId, threads);
+  const people = threads.map((t) => ({ t, to: personOf(latest.get(t)!.recipients, own, lists) })).filter((x) => x.to);
+  const wrote = await lastFrom(userId, [...new Set(people.map((x) => x.to!.email))]);
+  // Newest first, so the user's latest email to a person is the one kept:
+  // writing to them again, in any thread, supersedes what was sent before.
+  people.sort((a, b) => latest.get(b.t)!.received_at.localeCompare(latest.get(a.t)!.received_at));
+  const seen = new Set<string>();
   const out: { sent: Sent; to: { email: string; name: string } }[] = [];
-  for (const t of threads) {
+  for (const { t, to } of people) {
     const sent = latest.get(t)!;
-    if ((answeredAfter.get(t) ?? "") > sent.received_at) continue;
-    const to = personOf(sent.recipients, own, lists);
-    if (to) out.push({ sent, to });
+    if (seen.has(to!.email)) continue;
+    seen.add(to!.email);
+    if ((answeredAfter.get(t) ?? "") > sent.received_at || (wrote.get(to!.email) ?? "") > sent.received_at) continue;
+    out.push({ sent, to: to! });
   }
   return out;
 }
@@ -169,13 +199,27 @@ export async function followupList(userId: string): Promise<Followup[]> {
   const ids = active.map((r) => r.email_id).filter(Boolean) as string[];
   const { data: sentRows } = ids.length ? await db.from("emails").select("id, received_at, body_text, seen_at").in("id", ids) : { data: [] };
   const sent = new Map<string, Record<string, unknown>>((sentRows ?? []).map((e: Record<string, unknown>) => [String(e.id), e]));
-  const answered = await lastAnswers(userId, active.map((r) => String(r.thread_id)));
+  const threads = active.map((r) => String(r.thread_id));
+  const [answered, wrote, { data: since }] = await Promise.all([
+    lastAnswers(userId, threads),
+    lastFrom(userId, [...new Set(active.map((r) => String(r.recipient_email).toLowerCase()))] as string[]),
+    threads.length ? db.from("emails").select("thread_id, received_at").eq("user_id", userId).in("thread_id", threads).contains("label_ids", ["SENT"]) : Promise.resolve({ data: [] as Record<string, unknown>[] }),
+  ]);
+  const lastSent = new Map<string, string>();
+  for (const x of since ?? []) if (String(x.received_at) > (lastSent.get(String(x.thread_id)) ?? "")) lastSent.set(String(x.thread_id), String(x.received_at));
   const out: Followup[] = [];
   for (const r of active) {
     const e = sent.get(String(r.email_id));
     const sentAt = String(e?.received_at ?? r.created_at);
-    if ((answered.get(String(r.thread_id)) ?? "") > sentAt) {
+    if ((answered.get(String(r.thread_id)) ?? "") > sentAt || (wrote.get(String(r.recipient_email).toLowerCase()) ?? "") > sentAt) {
       await db.from("follow_up_reminders").update({ status: "replied" }).eq("id", r.id);
+      continue;
+    }
+    // The user wrote in the thread again after the reminder was set: that
+    // reminder is over, and what they sent is judged afresh as a suggestion.
+    const again = lastSent.get(String(r.thread_id)) ?? "";
+    if (again > sentAt && again > String(r.created_at)) {
+      await db.from("follow_up_reminders").update({ status: "nudged" }).eq("id", r.id);
       continue;
     }
     if (stops(pick(prefs, String(r.recipient_email), String(r.subject ?? "")), "followup")) continue;
