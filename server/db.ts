@@ -28,8 +28,8 @@ const SCHEMA: Record<string, { cols: Record<string, string>; unique?: string[][]
       calendar_send_invites: "bool ! =true",
       // vip, needs or none (notify.ts); quiet outside the working hours.
       notification_level: 'text ! ="needs"', notification_preview: "bool ! =true", notification_quiet: "bool ! =false",
-      // The Brief's settings and the paragraph written for today (brief.ts).
-      brief: "json ! ={}", brief_summary: "json", brief_told: "text",
+      // The Brief's settings, and the day it last went out (brief.ts).
+      brief: "json ! ={}", brief_told: "text",
       // Before a meeting (prep.ts): whether to tell, and the events told about.
       notify_meetings: "bool ! =true", meetings_told: "json ! =[]",
       menu_bar: "bool ! =true",

@@ -34,7 +34,7 @@ import { parseWallClock, wallClockToUtc } from "./agentExecute.ts";
 import { ACT_WITHIN_MS, dueOf, meetingOf, RULES_VERSION, todoOf } from "./rules.ts";
 import { judgeSent } from "./followups.ts";
 import { inQuietHours, notify, worthNotifying } from "./notify.ts";
-import { prepareBrief, tellBrief } from "./brief.ts";
+import { tellBrief } from "./brief.ts";
 import { endPass, runOnMail, runTimed, startPass } from "./automations.ts";
 import { tellMeetings } from "./prep.ts";
 import { answered, anyCaughtUp, beat, onWake, sinceWoke, woke } from "./awake.ts";
@@ -580,7 +580,6 @@ export async function runCycle(): Promise<void> {
       await readAll(userId);
       await judgeSent(userId);
     }
-    if (!(await engineSettings(userId)).paused) void prepareBrief(userId).catch((e) => console.error("[engine] brief:", (e as Error).message));
     engineStatus.lastError = [...syncErrors.values()][0] ?? null;
   } catch (e) {
     engineStatus.lastError = (e as Error).message;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Icon from "@/components/Icon";
 import { Mark } from "@/components/Logo";
 import { api } from "@/lib/outcomes";
@@ -8,126 +8,119 @@ import { useApp } from "../AppShell";
 import { confirmLevel } from "../Sidebar";
 import { ReaderById } from "../EmailDetail";
 import { MeetingPrep, useUpNext } from "../Prep";
+import { PersonaCard, usePersona } from "../HowYouWork";
 import { SkeletonRows, clock, initials, shortWhen } from "../ui";
 
-// The Brief: where the window opens. What needs the user today, each line with
-// its answers (server/answers.ts), so nothing has to be opened to deal with it;
-// who they are waiting on, the same way; today's calendar; what came that is
-// worth knowing, each in a sentence; and the rest that was sorted, as one line.
-// The day's paragraph sits at the top beside the date. The line the
-// cursor is on shows what its answers stand on: the reply as it would go out,
-// the sentence a meeting came from. Settings, Brief chooses the sections.
+// The Brief: where the window opens. On the left, the decisions: each says who
+// it is from, what their email says, and the one thing to decide, with its
+// answers (server/answers.ts) under it, so nothing has to be opened. Then who
+// owes the user an answer, and one line for what was sorted. On the right,
+// the day: the calendar as a timeline with the meetings still to confirm in
+// it, and the todos due, ticked off there. Settings, Brief chooses the parts.
 
 type Answer = { pick: string; label: string; sends?: string };
 type Answerable = { key: string; who: string; text: string; email_id: string | null; to: string; shows: string; options: Answer[] };
-type Need = Answerable & { kind: "reply" | "forward" | "approve" | "meeting" | "todo" | "question" | "back" | "read" | "proof"; id: string; start?: string; due?: string };
+type Kind = "reply" | "forward" | "approve" | "meeting" | "todo" | "question" | "back" | "read" | "asks" | "proof";
+type Need = Answerable & { kind: Kind; about: string; subject: string; id: string; start?: string; due?: string };
 type Waiting = Answerable & { kind: "wait"; address: string; subject: string; sent_at: string };
 type Line = Need | Waiting;
 type Handled = { email_id: string; who: string; subject: string; what: string; kind: string; at: string };
-type News = { key: string; email_id: string; who: string; text: string; subject: string; what: string; asks: boolean; at: string };
 type Digest = { id: string; title: string; at: string; items: { email_id: string; who: string; text: string; at: string }[] };
 type Brief = {
   digests: Digest[];
   changes: { id: string; text: string; email_id: string | null; at: string }[];
-  settings: { sections: string[]; summary: boolean };
+  settings: { sections: string[] };
   away: string | null;
-  summary: string | null;
   needs: Need[];
   more: number;
   proof: Need | null;
   waiting: Waiting[];
   waitingMore: number;
-  news: News[];
-  newsMore: number;
   handled: Handled[];
 };
 type CalEvent = { id: string; title: string; start: string; end: string; allDay: boolean; attendees: string[]; people?: string[]; htmlLink: string | null };
 
 const DAY = 86_400_000;
 // Answers that throw something away are never the one primary button.
-const LETS_GO = /^(discard|dismiss|drop|delete|not this|no)$/i;
+const LETS_GO = /^(discard|dismiss|drop|delete|not now|no\b.*|done|tomorrow|cancel)$/i;
 const LAND_MS = 300;
+const LATER = "tabellar:persona-later";
 
-function ago(iso: string): string {
-  const n = Math.floor((Date.now() - new Date(iso).getTime()) / DAY);
-  return n <= 0 ? "Today" : n === 1 ? "1 day" : `${n} days`;
-}
+// What kind of decision, in a word or two.
+const TAG: Record<Kind, string> = {
+  reply: "Reply ready",
+  forward: "Forward ready",
+  approve: "To approve",
+  meeting: "Meeting",
+  todo: "Todo",
+  question: "Question",
+  back: "Back from snooze",
+  read: "Unread",
+  asks: "Asks you",
+  proof: "Tabellar",
+};
 
 function today(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-function when(n: Line): string {
-  if (n.kind === "wait") return ago(n.sent_at);
-  if (n.kind === "todo") return n.due && n.due < today() ? "Overdue" : "Today";
-  if (n.kind === "meeting" && n.start) return new Date(n.start).toDateString() === new Date().toDateString() ? clock(n.start) : `${new Date(n.start).toLocaleDateString([], { weekday: "short" })} ${clock(n.start)}`;
-  return "";
+function ago(iso: string): string {
+  const n = Math.floor((Date.now() - new Date(iso).getTime()) / DAY);
+  return n <= 0 ? "today" : n === 1 ? "1 day" : `${n} days`;
 }
 
-// What a line is, apart from what it says: "Todo to approve: Send the form".
-function lead(n: Line): [string, string] {
-  const m = /^((?:Reply|Forward|Todo|Meeting|Follow-up|Label) (?:to approve|drafted|to send|to confirm)): (.+)$/.exec(n.text);
-  return m ? [m[1], m[2]] : ["", n.text];
-}
+const sameDay = (iso: string) => new Date(iso).toDateString() === new Date().toDateString();
 
-// Who a line is from, as two letters; a question is asked by Tabellar.
-function Monogram({ who, asks }: { who: string; asks: boolean }) {
+function Monogram({ who, tabellar }: { who: string; tabellar: boolean }) {
   return (
-    <span aria-hidden className="grid h-9 w-9 flex-none place-items-center rounded-full bg-sel text-[12.5px] font-semibold tracking-[0.01em] text-ink2">
-      {asks || who === "Tabellar" ? <Mark size={18} /> : initials(who)}
+    <span aria-hidden className="grid h-9 w-9 flex-none place-items-center rounded-full bg-sel text-[12.5px] font-semibold text-ink2">
+      {tabellar ? <Mark size={18} /> : initials(who)}
     </span>
   );
 }
 
-// What a line's answers stand on: a draft as it would go out, with the answers
-// it leaves open in their place, or a few lines about the rest.
-function Shows({ line, onAnswer }: { line: Line; onAnswer: (a: Answer) => void }) {
-  if (!line.shows) return null;
-  const draft = line.options.some((o) => o.sends !== undefined) || line.kind === "reply" || line.kind === "forward";
-  if (!draft)
-    return (
-      <p className="whitespace-pre-line break-words" data-shows>
-        {line.shows}
-      </p>
-    );
-  let open = 0;
+// A draft as it would go out, with the answers it leaves open in their place.
+function Draft({ line, open, onAnswer }: { line: Line; open: boolean; onAnswer: (a: Answer) => void }) {
+  let first = 0;
   return (
-    <div className="grid gap-2.5 text-ink" data-shows>
-      {line.to && <p className="truncate text-xs text-ink3">To {line.to}</p>}
-      {blocksOf(line.shows).map((b, i) => {
-        if ("text" in b || b.choice.length < 2)
+    <div className={`relative rounded-[10px] border border-line-soft bg-canvas px-4 py-3 text-[13px] leading-relaxed text-ink ${open ? "" : "max-h-[92px] overflow-hidden"}`}>
+      {line.to && <p className="mb-1.5 truncate text-[12px] text-ink3">To {line.to}</p>}
+      <div className="grid gap-2">
+        {blocksOf(line.shows).map((b, i) => {
+          if ("text" in b || b.choice.length < 2)
+            return (
+              <p key={i} className="whitespace-pre-line break-words">
+                {"text" in b ? b.text : b.choice[0].text}
+              </p>
+            );
+          const answerable = first++ === 0;
           return (
-            <p key={i} className="whitespace-pre-line break-words">
-              {"text" in b ? b.text : b.choice[0].text}
-            </p>
+            <div key={i} className="-mx-2 grid gap-0.5">
+              {b.choice.map((c) => {
+                const a = answerable ? line.options.find((o) => o.label === c.label && o.sends !== undefined) : undefined;
+                const grid = "grid grid-cols-[84px_minmax(0,1fr)] items-baseline gap-x-2 rounded-md px-2 py-1 text-left";
+                const words = (
+                  <>
+                    <span className={`break-words font-medium ${a ? "text-wax-ink" : "text-ink3"}`}>{c.label}</span>
+                    <span className="break-words text-ink2">{c.text}</span>
+                  </>
+                );
+                return a ? (
+                  <button key={c.label} type="button" className={`${grid} transition-colors duration-150 hover:bg-hover`} onClick={(e) => (e.stopPropagation(), onAnswer(a))}>
+                    {words}
+                  </button>
+                ) : (
+                  <div key={c.label} className={grid}>
+                    {words}
+                  </div>
+                );
+              })}
+            </div>
           );
-        // Only the first decision is answered from here; the next one follows it.
-        const first = open++ === 0;
-        return (
-          <div key={i} className="-mx-2 grid gap-0.5">
-            {b.choice.map((c) => {
-              const a = first ? line.options.find((o) => o.label === c.label && o.sends !== undefined) : undefined;
-              const words = (
-                <>
-                  <span className={`break-words font-medium ${a ? "text-wax-ink" : "text-ink3"}`}>{c.label}</span>
-                  <span className="break-words text-ink2">{c.text}</span>
-                </>
-              );
-              const grid = "grid grid-cols-[84px_minmax(0,1fr)] items-baseline gap-x-2 rounded-md px-2 py-1 text-left";
-              return a ? (
-                <button key={c.label} type="button" className={`${grid} transition-colors duration-150 hover:bg-hover`} onClick={() => onAnswer(a)}>
-                  {words}
-                </button>
-              ) : (
-                <div key={c.label} className={grid}>
-                  {words}
-                </div>
-              );
-            })}
-          </div>
-        );
-      })}
+        })}
+      </div>
+      {!open && <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-canvas to-transparent" />}
     </div>
   );
 }
@@ -139,8 +132,6 @@ export default function BriefingView() {
   const [events, setEvents] = useState<CalEvent[] | null>(null);
   const [calError, setCalError] = useState(false);
   const [shownDigest, setShownDigest] = useState<string | null>(null);
-  const [sortedOpen, setSortedOpen] = useState(false);
-  // Every line, past the Brief's length.
   const [all, setAll] = useState(false);
   const [cursorKey, setCursorKey] = useState<string | null>(null);
   // Lines just answered, until the server's list says the same.
@@ -149,8 +140,14 @@ export default function BriefingView() {
   const listRef = useRef<HTMLDivElement>(null);
   const [reading, setReading] = useState<string | null>(null);
   const upNext = useUpNext(events);
-  const [writing, setWriting] = useState(false);
-  const asked = useRef(false);
+  const persona = usePersona();
+  const [later, setLater] = useState(() => {
+    try {
+      return localStorage.getItem(LATER) === today();
+    } catch {
+      return false;
+    }
+  });
 
   const load = useCallback(async () => {
     try {
@@ -166,21 +163,6 @@ export default function BriefingView() {
     load();
   }, [load, liveChanges.action_log, liveChanges.draft_emails, liveChanges.todos, liveChanges.meetings, liveChanges.questions, liveChanges.email_processed, liveChanges.follow_up_reminders, liveChanges.emails, liveChanges.preferences, liveChanges.automations, liveChanges.scheduled_emails]);
 
-  // Today's opening paragraph, when it is on and not written yet, or when a
-  // line it was written from is dealt with.
-  useEffect(() => {
-    if (!brief?.settings.summary || brief.summary !== null || asked.current) return;
-    asked.current = true;
-    setWriting(true);
-    (api("/briefing/summary", {}) as Promise<{ summary: string | null }>)
-      .then((r) => setBrief((b) => b && { ...b, summary: r.summary ?? "" }))
-      .catch(() => setBrief((b) => b && { ...b, summary: "" }))
-      .finally(() => {
-        asked.current = false;
-        setWriting(false);
-      });
-  }, [brief]);
-
   useEffect(() => {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     api(`/calendar/events?date=${today()}&days=1&timezone=${encodeURIComponent(tz)}`)
@@ -193,8 +175,12 @@ export default function BriefingView() {
 
   const show = (section: string) => !!brief?.settings.sections.includes(section);
   const needs = useMemo(() => (brief && show("needs") ? [...brief.needs, ...(brief.proof ? [brief.proof] : [])].filter((n) => !gone.has(n.key)) : []), [brief, gone]);
+  // Todos belong to the day; meetings to confirm today sit in its timeline too.
+  const decisions = needs.filter((n) => n.kind !== "todo" && !(n.kind === "meeting" && n.start && sameDay(n.start)));
+  const todos = needs.filter((n) => n.kind === "todo");
+  const toConfirm = needs.filter((n) => n.kind === "meeting" && n.start && sameDay(n.start));
   const waiting = useMemo(() => (brief && show("waiting") ? brief.waiting.filter((w) => !gone.has(w.key)) : []), [brief, gone]);
-  const lines: Line[] = [...needs, ...waiting];
+  const lines: Line[] = [...decisions, ...waiting];
   const cursor = lines.find((l) => l.key === cursorKey) ?? lines[0] ?? null;
   const move = (delta: number) => lines.length && setCursorKey(lines[Math.min(lines.length - 1, Math.max(0, (cursor ? lines.indexOf(cursor) : 0) + delta))].key);
 
@@ -206,7 +192,7 @@ export default function BriefingView() {
     if (cursor && cursor.key !== cursorKey) setCursorKey(cursor.key);
   }, [cursor?.key]);
   useEffect(() => {
-    if (cursorKey) listRef.current?.querySelector('[aria-selected="true"]')?.closest("[data-line]")?.scrollIntoView({ block: "nearest" });
+    if (cursorKey) listRef.current?.querySelector(`[data-line="${CSS.escape(cursorKey)}"]`)?.scrollIntoView({ block: "nearest" });
   }, [cursorKey]);
 
   const refresh = useCallback(async () => {
@@ -286,97 +272,93 @@ export default function BriefingView() {
 
   if (reading) return <ReaderById emailId={reading} onClose={() => (setReading(null), load())} />;
 
-  const section = (id: string, name: string, count?: number, action?: ReactNode) => (
-    <div id={id} className="flex items-baseline justify-between gap-4 px-2 pb-2.5 pt-10">
-      <h2 className="flex items-baseline gap-2 font-brand text-[19px] font-[620] leading-none text-ink">
-        {name}
-        {!!count && <span className="font-sans text-[12.5px] font-medium tabular-nums text-ink3">{count.toLocaleString()}</span>}
-      </h2>
-      {action}
+  const answers = (n: Line, on: boolean) => (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {n.options.map((o, i) => (
+        <button
+          key={o.pick}
+          className={`btn btn-sm max-w-[240px] ${i === 0 && !LETS_GO.test(o.label) ? (on ? "btn-pri" : "") : "btn-plain"}`}
+          title={o.sends ? "Sends the text above" : o.label}
+          onClick={(e) => (e.stopPropagation(), void answer(n, o))}
+        >
+          <span className="truncate">{o.label}</span>
+          {on && <kbd className="ml-1.5 hidden text-[10.5px] opacity-60 md:inline">{i + 1}</kbd>}
+        </button>
+      ))}
+      {n.email_id && (
+        <button className="btn btn-plain btn-sm text-ink3" onClick={(e) => (e.stopPropagation(), open(n))}>
+          Open email
+        </button>
+      )}
     </div>
   );
-  // Under a section: what is past its length.
-  const more = (text: string, run: () => void) => (
-    <p className="px-2 pt-2.5">
-      <button className="link" onClick={run}>
-        {text}
-      </button>
-    </p>
-  );
-  const render = (n: Line) => {
+
+  // One decision: who, what their email says, what to decide, the answers.
+  const card = (n: Need) => {
     const on = cursor === n;
-    const need = n.kind !== "wait";
-    const [kind, text] = lead(n);
-    const answers = (className: string) => (
-      <span className={`flex-none items-center gap-1 ${className}`}>
-        {n.options.map((o, i) => (
-          <button
-            key={o.pick}
-            className={`btn btn-sm max-w-[190px] ${i > 0 ? "btn-plain" : on && need && !LETS_GO.test(o.label) ? "btn-pri" : ""}`}
-            title={o.sends ?? o.label}
-            onClick={(e) => (e.stopPropagation(), void answer(n, o))}
-            onDoubleClick={(e) => e.stopPropagation()}
-          >
-            <span className="truncate">{o.label}</span>
-          </button>
-        ))}
-      </span>
-    );
+    const draft = n.kind === "reply" || n.kind === "forward" || n.options.some((o) => o.sends !== undefined);
+    const main = n.about || n.text;
+    const decide = n.about ? n.text : n.subject && n.subject !== n.text ? n.subject : "";
+    const detail = n.kind === "question" ? n.shows.split("\n").slice(1).join(" ") : "";
+    const when = n.kind === "meeting" && n.start ? `${new Date(n.start).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}, ${clock(n.start)}` : "";
     return (
-      <div key={n.key} data-line className={`rounded-[12px] transition-colors duration-150 ${on ? "bg-raised shadow-control" : "hover:bg-hover"}`}>
-        <div role="option" aria-selected={on} className="flex min-h-[60px] cursor-default items-center gap-3.5 px-3.5 py-2" title={on ? undefined : n.text} onClick={() => setCursorKey(n.key)} onDoubleClick={() => open(n)}>
-          <Monogram who={n.who} asks={n.kind === "question" || n.kind === "proof"} />
-          <span className="min-w-0 flex-1">
-            <span className="flex min-w-0 items-baseline gap-2">
-              <span className={`truncate text-[14px] text-ink ${need ? "font-[650]" : "font-medium"}`}>{n.who}</span>
-              <span className="flex-none text-xs text-ink3">{[kind, when(n)].filter(Boolean).join(", ")}</span>
-            </span>
-            <span className={`block truncate text-[13.5px] leading-snug ${need ? "text-ink" : "text-ink2"}`}>{text}</span>
-          </span>
-          {answers("hidden pl-2 md:flex")}
-        </div>
-        {on && (n.shows || n.options.length > 0) && (
-          <div className={`px-3.5 pb-3.5 pl-[63px] text-[13px] leading-relaxed text-ink2 ${n.shows ? "" : "md:hidden"}`}>
-            {n.shows && (
-              <div className="max-w-[62ch] rounded-[10px] border border-line-soft bg-canvas px-4 py-3">
-                <Shows line={n} onAnswer={(a) => void answer(n, a)} />
-              </div>
-            )}
-            {answers("mt-2 flex flex-wrap md:hidden")}
+      <article
+        key={n.key}
+        data-line={n.key}
+        aria-selected={on}
+        className={`cursor-default rounded-[14px] border px-4 py-3.5 transition-[background-color,border-color,box-shadow] duration-150 sm:px-5 ${on ? "border-line bg-raised shadow-control" : "border-line-soft bg-canvas hover:border-line"}`}
+        onClick={() => setCursorKey(n.key)}
+        onDoubleClick={() => open(n)}
+      >
+        <header className="flex items-center gap-3">
+          <Monogram who={n.who} tabellar={n.who === "Tabellar" || n.who === "Todo"} />
+          <div className="min-w-0 flex-1">
+            <p className="flex min-w-0 items-baseline gap-2">
+              <span className="truncate text-[14px] font-[650] text-ink">{n.who}</span>
+              {n.subject && n.about && <span className="hidden min-w-0 truncate text-[12.5px] text-ink3 sm:inline">{n.subject}</span>}
+            </p>
+            <p className="text-[12px] text-ink3">{[TAG[n.kind], when].filter(Boolean).join(", ")}</p>
+          </div>
+        </header>
+        <p className="mt-2.5 text-[15px] leading-snug text-ink [text-wrap:pretty]">{main}</p>
+        {(decide || detail) && (
+          <p className="mt-1.5 text-[13px] leading-snug text-ink2">
+            {decide && <span className="font-medium text-ink">{decide}</span>}
+            {detail && <span>{decide ? " " : ""}{detail}</span>}
+          </p>
+        )}
+        {draft && n.shows && (
+          <div className="mt-3">
+            <Draft line={n} open={on} onAnswer={(a) => void answer(n, a)} />
           </div>
         )}
-      </div>
+        {!draft && n.kind === "meeting" && n.shows && on && <p className="mt-2 whitespace-pre-line text-[12.5px] leading-snug text-ink3">{n.shows}</p>}
+        <div className="mt-3">{answers(n, on)}</div>
+      </article>
     );
   };
+
   const now = new Date();
   const date = now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
   const hour = now.getHours();
   const greeting = hour < 5 ? "Good night" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const first = String(profile.display_name ?? "").trim().split(/\s+/)[0];
-  const nextUp = events?.find((e) => !e.allDay && new Date(e.start).getTime() > Date.now());
-  const count = needs.length + (brief?.more ?? 0);
-  const owed = waiting.length + (show("waiting") ? (brief?.waitingMore ?? 0) : 0);
+  const count = decisions.length + (brief?.more ?? 0);
+  const timed = (events ?? []).filter((e) => !e.allDay);
+  const nextUp = timed.find((e) => new Date(e.start).getTime() > Date.now());
+  // Where things stand, in one line, from what is below.
+  const stands = !brief
+    ? ""
+    : [
+        show("needs") && (count ? `${count} ${count === 1 ? "decision" : "decisions"}` : "No decisions"),
+        show("calendar") && events && (timed.length ? `${timed.length} ${timed.length === 1 ? "event" : "events"} today` : "a free day"),
+        show("needs") && todos.length > 0 && `${todos.length} ${todos.length === 1 ? "todo" : "todos"} due`,
+        show("calendar") && nextUp && `next, ${nextUp.title} at ${clock(nextUp.start)}`,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+
   const handled = show("handled") ? (brief?.handled ?? []) : [];
-  const news = show("handled") ? (brief?.news ?? []) : [];
-  const newsCount = news.length + (show("handled") ? (brief?.newsMore ?? 0) : 0);
-  // Where things stand, from the lines below, when there is no paragraph.
-  const stands = [
-    show("needs") && (count ? `${count.toLocaleString()} ${count === 1 ? "thing needs" : "things need"} you today.` : "Nothing needs you today."),
-    owed > 0 && `${owed.toLocaleString()} ${owed === 1 ? "person owes" : "people owe"} you an answer.`,
-    show("calendar") && nextUp && `${nextUp.title} at ${clock(nextUp.start)}.`,
-  ].filter(Boolean).join(" ");
-  const main = brief?.settings.summary && brief.summary ? brief.summary : stands;
-  const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-  const facts = [
-    show("needs") && { n: count, label: count === 1 ? "needs you" : "need you", need: count > 0, to: "brief-needs" },
-    show("waiting") && { n: owed, label: owed === 1 ? "owes you" : "owe you", need: false, to: "brief-waiting" },
-    show("calendar") && events && { n: events.length, label: events.length === 1 ? "event today" : "events today", need: false, to: "brief-day" },
-    newsCount > 0 && { n: newsCount, label: "worth knowing", need: false, to: "brief-news" },
-  ].filter((f) => f && f.n > 0) as { n: number; label: string; need: boolean; to: string }[];
-  const calendar = show("calendar") && (calError || !!events?.length);
-  // One row per sender: four printer notices are one line.
-  const bySender = [...handled.reduce((m, h) => m.set(h.who, [...(m.get(h.who) ?? []), h]), new Map<string, Handled[]>()).values()];
-  // What was sorted, in a few words: "9 updates, 4 newsletters and offers".
   const KINDS: [string, string, string][] = [
     ["updates", "update", "updates"],
     ["promotions", "newsletter or offer", "newsletters and offers"],
@@ -385,226 +367,273 @@ export default function BriefingView() {
   const sorted = [
     ...KINDS.map(([kind, one, many]) => {
       const n = handled.filter((h) => h.kind === kind).length;
-      return n ? `${n.toLocaleString()} ${n === 1 ? one : many}` : "";
+      return n ? `${n} ${n === 1 ? one : many}` : "";
     }),
     (() => {
       const n = handled.filter((h) => !KINDS.some(([kind]) => kind === h.kind)).length;
-      return n ? `${n.toLocaleString()} other` : "";
+      return n ? `${n} other` : "";
     })(),
   ].filter(Boolean).join(", ");
+  const owed = waiting.length + (brief?.waitingMore ?? 0);
+  const askPersona = persona.state && !later && persona.state.questions.some((q) => !(q.id in (persona.state!.persona?.answers ?? {})));
+  const putOff = () => {
+    setLater(true);
+    try {
+      localStorage.setItem(LATER, today());
+    } catch {
+      // Asked again on the next visit.
+    }
+  };
+
+  const heading = (name: string, count?: number) => (
+    <h2 className="flex items-baseline gap-2 px-1 pb-3 font-brand text-[19px] font-[620] leading-none text-ink">
+      {name}
+      {!!count && <span className="font-sans text-[12.5px] font-medium tabular-nums text-ink3">{count}</span>}
+    </h2>
+  );
+
+  // The day, as a timeline: what is over, a line for now, what comes, with
+  // today's meetings still to confirm in their place.
+  const day = () => {
+    type Slot = { id: string; start: string; end: string; title: string; who: string; allDay: boolean; link: string | null; confirm?: Need; people?: string[] };
+    const slots: Slot[] = [
+      ...(events ?? []).map((e) => ({ id: e.id, start: e.start, end: e.end, title: e.title, who: e.attendees.join(", "), allDay: e.allDay, link: e.htmlLink, people: e.people })),
+      ...toConfirm.map((m) => ({ id: m.key, start: m.start!, end: m.start!, title: m.text.replace(/^Put "|" on your calendar\?$/g, ""), who: m.who, allDay: false, link: null, confirm: m })),
+    ].sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.start.localeCompare(b.start));
+    const nowAt = slots.findIndex((s) => !s.allDay && new Date(s.end).getTime() > Date.now());
+    const nowLine = (
+      <li key="now" aria-label="Now" className="relative flex h-5 items-center pl-[60px]">
+        <span className="absolute left-[54px] h-[9px] w-[9px] rounded-full bg-wax" />
+        <span className="h-px flex-1 bg-wax/50" />
+        <span className="pl-2 text-[11px] font-semibold tabular-nums text-wax-ink">{clock(new Date().toISOString())}</span>
+      </li>
+    );
+    if (calError) return <p className="px-1 text-[13px] text-ink3">The calendar could not be read.</p>;
+    if (!events) return <SkeletonRows count={3} />;
+    if (!slots.length) return <p className="px-1 text-[13px] text-ink3">Nothing on your calendar today.</p>;
+    return (
+      <ol className="relative">
+        <span aria-hidden className="absolute bottom-2 left-[58px] top-2 w-px bg-line-soft" />
+        {slots.map((s, i) => {
+          const over = !s.allDay && new Date(s.end).getTime() < Date.now() && !s.confirm;
+          const next = upNext === s.id;
+          const row = (
+            <>
+              <span className={`w-[48px] flex-none pt-[1px] text-right text-[12px] tabular-nums ${next ? "font-semibold text-wax-ink" : over ? "text-ink4" : "text-ink3"}`}>{s.allDay ? "All day" : clock(s.start)}</span>
+              <span aria-hidden className={`relative z-[1] mt-[5px] h-[7px] w-[7px] flex-none rounded-full ${s.confirm ? "border border-wax bg-canvas" : next ? "bg-wax" : over ? "bg-line" : "bg-ink3"}`} />
+              <span className="min-w-0 flex-1">
+                <span className={`block truncate text-[13.5px] leading-snug ${over ? "text-ink3" : "font-medium text-ink"}`}>{s.title}</span>
+                <span className="block truncate text-[12px] text-ink3">{s.confirm ? `From ${s.who}, not on your calendar yet` : [s.allDay ? "" : `until ${clock(s.end)}`, s.who].filter(Boolean).join(", ")}</span>
+              </span>
+            </>
+          );
+          return [
+            i === nowAt && nowAt > 0 ? nowLine : null,
+            <li key={s.id} className="rounded-[10px]">
+              {s.link ? (
+                <a className="flex items-start gap-2.5 rounded-[10px] px-1 py-2 transition-colors duration-150 hover:bg-hover" href={s.link} target="_blank" rel="noopener noreferrer">
+                  {row}
+                </a>
+              ) : (
+                <div className="flex items-start gap-2.5 px-1 py-2">{row}</div>
+              )}
+              {s.confirm && <div className="pb-2 pl-[72px]">{answers(s.confirm, false)}</div>}
+              {next && !!s.people?.length && <MeetingPrep title={s.title} people={s.people} onOpen={setReading} className="pb-2 pl-[72px]" />}
+            </li>,
+          ];
+        })}
+        {nowAt === -1 && timed.length > 0 && nowLine}
+      </ol>
+    );
+  };
 
   return (
-    <>
-      <div className="relative min-h-0 flex-1 overflow-y-auto pb-20">
-        <header className="flex items-start gap-3 px-4 pt-4">
-          <button className="iconbtn lg:hidden" onClick={() => setSidebarOpen(true)} aria-label="Show sidebar">
-            <Icon name="menu" size={16} />
-          </button>
-          <span className="flex-1" />
-          <button className="iconbtn" title="Brief settings" aria-label="Brief settings" onClick={() => (setViewCache("settings:tab", "brief"), setView("settings"))}>
-            <Icon name="settings" size={16} />
-          </button>
-        </header>
-        <div ref={listRef} className="mx-auto w-full max-w-[760px] px-4 md:px-8">
-          <div className="px-2 pt-1 md:pt-4">
-            <p className="text-[13px] font-medium text-ink3">{date}</p>
-            <h1 className="mt-2 font-brand text-[40px] font-[600] leading-[1.04] tracking-[-0.014em] text-ink md:text-[46px]">
-              {greeting}
-              {first ? `, ${first}` : ""}
-            </h1>
-            {!brief ? (
-              <div className="mt-5 grid gap-2">
-                <span className="skel block h-3 w-[85%]" />
-                <span className="skel block h-3 w-[60%]" />
-              </div>
-            ) : (
-              <>
-                <p className="mt-4 max-w-[60ch] text-[16.5px] leading-[1.6] text-ink2" aria-busy={writing || undefined}>
-                  {writing && !brief.summary ? <span className="text-ink3">{stands}</span> : main}
-                </p>
-                {facts.length > 0 && (
-                  <div className="mt-6 flex flex-wrap gap-2">
-                    {facts.map((f) => (
-                      <button key={f.label} className="flex items-baseline gap-1.5 rounded-full border border-line-soft bg-raised px-3.5 py-1.5 transition-colors duration-150 hover:bg-hover" onClick={() => jump(f.to)}>
-                        {f.need && <span aria-hidden className="h-[7px] w-[7px] translate-y-[-1px] self-center rounded-full bg-wax" />}
-                        <b className="font-brand text-[17px] font-[620] leading-none tabular-nums text-ink">{f.n.toLocaleString()}</b>
-                        <span className="text-[12.5px] text-ink3">{f.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {brief.away && <p className="mt-3 text-[12.5px] text-ink3">{brief.away}</p>}
-              </>
-            )}
-          </div>
+    <div className="relative min-h-0 flex-1 overflow-y-auto pb-16">
+      <header className="flex items-center gap-3 px-4 pt-4">
+        <button className="iconbtn lg:hidden" onClick={() => setSidebarOpen(true)} aria-label="Show sidebar">
+          <Icon name="menu" size={16} />
+        </button>
+        <span className="flex-1" />
+        <button className="iconbtn" title="Brief settings" aria-label="Brief settings" onClick={() => (setViewCache("settings:tab", "brief"), setView("settings"))}>
+          <Icon name="settings" size={16} />
+        </button>
+      </header>
+      <div ref={listRef} className="mx-auto w-full max-w-[1180px] px-4 md:px-8">
+        <div className="px-1 pb-7">
+          <p className="text-[13px] font-medium text-ink3">{date}</p>
+          <h1 className="mt-1.5 font-brand text-[34px] font-[600] leading-[1.06] tracking-[-0.012em] text-ink md:text-[38px]">
+            {greeting}
+            {first ? `, ${first}` : ""}
+          </h1>
+          {brief ? <p className="mt-2 text-[14.5px] text-ink2">{stands}</p> : <span className="skel mt-3 block h-3 w-[40%]" />}
+          {brief?.away && <p className="mt-1.5 text-[12.5px] text-ink3">{brief.away}</p>}
+        </div>
 
-          {calendar && (
-            <>
-              {section("brief-day", "Your day")}
-              {calError ? (
-                <p className="px-2 text-ink3">The calendar could not be read</p>
-              ) : (
-                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                  {events!.map((ev) => {
-                    const over = !ev.allDay && new Date(ev.end).getTime() < Date.now();
-                    const next = upNext === ev.id;
-                    return (
-                      <div key={ev.id} className={`min-w-0 rounded-[12px] border ${next ? "border-wax/30 bg-raised" : "border-line-soft bg-side"} ${next && ev.people?.length ? "sm:col-span-2" : ""}`}>
-                        <a className="grid min-h-[52px] grid-cols-[64px_minmax(0,1fr)] items-center gap-x-3 rounded-[12px] px-3.5 py-2 transition-colors duration-150 hover:bg-hover" href={ev.htmlLink || undefined} target="_blank" rel="noopener noreferrer">
-                          <span className={`text-[12.5px] tabular-nums ${next ? "font-semibold text-wax-ink" : over ? "text-ink4" : "text-ink3"}`}>{ev.allDay ? "All day" : clock(ev.start)}</span>
-                          <span className="min-w-0">
-                            <span className={`block truncate text-[13.5px] ${over ? "text-ink3" : "font-medium text-ink"}`}>{ev.title}</span>
-                            <span className="block truncate text-[12px] text-ink3">
-                              {ev.allDay ? "" : `until ${clock(ev.end)}`}
-                              {ev.attendees.length > 0 && `${ev.allDay ? "" : ", "}${ev.attendees.join(", ")}`}
-                            </span>
-                          </span>
-                        </a>
-                        {next && !!ev.people?.length && <MeetingPrep title={ev.title} people={ev.people} onOpen={setReading} className="px-3.5 pb-3" />}
-                      </div>
-                    );
-                  })}
+        {failed && !brief ? (
+          <p className="px-1 text-danger" role="alert">
+            The Brief could not be loaded.{" "}
+            <button className="link !text-danger" onClick={load}>
+              Try again
+            </button>
+          </p>
+        ) : !brief ? (
+          <SkeletonRows count={6} />
+        ) : (
+          <div className="grid grid-cols-1 gap-x-10 gap-y-10 lg:grid-cols-[minmax(0,1fr)_340px]">
+            <div className="min-w-0">
+              {askPersona && (
+                <div className="mb-6">
+                  <PersonaCard state={persona.state!} save={persona.save} onClose={putOff} />
                 </div>
               )}
-            </>
-          )}
 
-          {failed && !brief ? (
-            <p className="px-2 pt-8 text-danger" role="alert">
-              The brief could not be loaded.{" "}
-              <button className="link !text-danger" onClick={load}>
-                Try again
-              </button>
-            </p>
-          ) : !brief ? (
-            <div className="pt-10">
-              <SkeletonRows count={7} />
-            </div>
-          ) : (
-            <>
               {show("needs") && (
-                <>
-                  {section("brief-needs", "Needs you", count)}
-                  {!needs.length ? (
-                    <div className="flex items-center gap-3.5 rounded-[12px] border border-line-soft bg-side px-3.5 py-3.5 text-ink2">
+                <section aria-label="Decisions">
+                  {heading("Decisions", count)}
+                  {!decisions.length ? (
+                    <div className="flex items-center gap-3.5 rounded-[14px] border border-line-soft px-4 py-4 text-ink2">
                       <span className="grid h-9 w-9 flex-none place-items-center rounded-full bg-ok-soft text-ok">
                         <Icon name="check" size={16} />
                       </span>
                       <span>
-                        <span className="block font-medium text-ink">You are clear</span>
-                        <span className="block text-[13px] text-ink3">Nothing to answer, approve or confirm. New mail that needs you shows up here.</span>
+                        <span className="block font-medium text-ink">Nothing to decide</span>
+                        <span className="block text-[13px] text-ink3">New mail that needs you shows up here, and on your phone if Telegram is connected.</span>
                       </span>
                     </div>
                   ) : (
-                    <div role="listbox" aria-label="Needs you" className="grid grid-cols-1 gap-0.5">
-                      {needs.map(render)}
-                    </div>
+                    <div className="grid gap-2.5">{decisions.map(card)}</div>
                   )}
-                  {brief.more > 0 && more(`${brief.more.toLocaleString()} more`, () => setAll(true))}
-                </>
-              )}
-
-              {brief.changes.length > 0 && (
-                <>
-                  {section("brief-changes", "Changed on your calendar")}
-                  {brief.changes.map((c) => (
-                    <div key={c.id} className="flex min-h-[44px] items-center gap-3.5 rounded-[12px] px-3.5 py-1.5 transition-colors duration-150 hover:bg-hover">
-                      <Icon name="event" size={16} className="flex-none text-ink3" />
-                      <button className="min-w-0 flex-1 truncate text-left text-ink" title={c.text} onClick={() => (c.email_id ? setReading(c.email_id) : setView("meetings"))}>
-                        {c.text}
-                      </button>
-                      <button className="btn btn-plain btn-sm flex-none" onClick={() => mail.undo(c.id).then(() => (addToast("info", "Undone"), refresh())).catch((e) => addToast("error", (e as Error).message))}>
-                        Undo
-                      </button>
-                    </div>
-                  ))}
-                </>
+                  {brief.more > 0 && (
+                    <button className="link mt-3 px-1" onClick={() => setAll(true)}>
+                      {brief.more} more
+                    </button>
+                  )}
+                </section>
               )}
 
               {waiting.length > 0 && (
-                <>
-                  {section("brief-waiting", "Waiting on others", owed)}
-                  <div role="listbox" aria-label="Waiting on others" className="grid grid-cols-1 gap-0.5">
-                    {waiting.map(render)}
+                <section aria-label="Waiting on others" className="mt-10">
+                  {heading("Waiting on others", owed)}
+                  <div className="overflow-hidden rounded-[14px] border border-line-soft">
+                    {waiting.map((w) => {
+                      const on = cursor === w;
+                      return (
+                        <div
+                          key={w.key}
+                          data-line={w.key}
+                          aria-selected={on}
+                          className={`flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line-soft px-4 py-2.5 last:border-0 ${on ? "bg-raised" : "hover:bg-hover"}`}
+                          onClick={() => setCursorKey(w.key)}
+                          onDoubleClick={() => open(w)}
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-baseline gap-2">
+                              <span className="truncate text-[13.5px] font-medium text-ink">{w.who}</span>
+                              <span className="flex-none text-[12px] tabular-nums text-ink3">{ago(w.sent_at)}</span>
+                            </span>
+                            <span className="block truncate text-[12.5px] text-ink2">{w.text}</span>
+                          </span>
+                          {answers(w, on)}
+                        </div>
+                      );
+                    })}
                   </div>
-                  {brief.waitingMore > 0 && more(`${brief.waitingMore.toLocaleString()} more in Follow-ups`, () => setView("followups"))}
-                </>
+                  {brief.waitingMore > 0 && (
+                    <button className="link mt-3 px-1" onClick={() => setView("followups")}>
+                      {brief.waitingMore} more in Follow-ups
+                    </button>
+                  )}
+                </section>
               )}
 
               {brief.digests.map((d) => (
-                <div key={d.id}>
-                  {section(
-                    `brief-digest-${d.id}`,
-                    d.title,
-                    d.items.length,
+                <section key={d.id} className="mt-10">
+                  <div className="flex items-baseline justify-between">
+                    {heading(d.title, d.items.length)}
                     <button className="link" aria-expanded={shownDigest === d.id} onClick={() => setShownDigest(shownDigest === d.id ? null : d.id)}>
                       {shownDigest === d.id ? "Hide" : "Show"}
-                    </button>,
-                  )}
+                    </button>
+                  </div>
                   {shownDigest === d.id &&
                     d.items.map((m) => (
-                      <div key={m.email_id} className="row cursor-default !mx-0 !rounded-[10px] !px-3.5" onClick={() => setReading(m.email_id)} title={m.text}>
-                        <span className="w-[96px] flex-none truncate pr-3 md:w-[164px]">{m.who}</span>
-                        <span className="min-w-0 flex-1 truncate">{m.text}</span>
-                        <time className="w-[46px] flex-none text-right text-xs text-ink3">{shortWhen(m.at)}</time>
-                      </div>
-                    ))}
-                </div>
-              ))}
-
-              {news.length > 0 && (
-                <>
-                  {section("brief-news", "Worth knowing", newsCount)}
-                  <div className="grid grid-cols-1 gap-0.5">
-                    {news.map((n) => (
-                      <button key={n.key} className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 rounded-[12px] px-3.5 py-2.5 text-left transition-colors duration-150 hover:bg-hover" onClick={() => setReading(n.email_id)} title={n.subject}>
-                        <span className="flex min-w-0 items-baseline gap-2">
-                          {n.asks && <span aria-hidden className="h-[7px] w-[7px] flex-none translate-y-[-1px] self-center rounded-full bg-wax" />}
-                          <span className="truncate text-[13.5px] font-medium text-ink">{n.who}</span>
-                          {n.what && <span className="flex-none text-xs text-ink3">{n.what}</span>}
-                        </span>
-                        <time className="text-xs tabular-nums text-ink3">{shortWhen(n.at)}</time>
-                        <span className="col-span-2 text-[13.5px] leading-snug text-ink2">{n.text}</span>
+                      <button key={m.email_id} className="flex w-full items-baseline gap-3 rounded-[10px] px-3 py-2 text-left hover:bg-hover" onClick={() => setReading(m.email_id)}>
+                        <span className="w-[140px] flex-none truncate text-[13px] font-medium text-ink">{m.who}</span>
+                        <span className="min-w-0 flex-1 truncate text-[13px] text-ink2">{m.text}</span>
+                        <time className="flex-none text-xs text-ink3">{shortWhen(m.at)}</time>
                       </button>
                     ))}
-                  </div>
-                  {brief.newsMore > 0 && more(`${brief.newsMore.toLocaleString()} more`, () => setAll(true))}
-                </>
-              )}
+                </section>
+              ))}
 
               {handled.length > 0 && (
-                <div id="brief-handled" className={`${news.length ? "mt-6" : "mt-10"} overflow-hidden rounded-[12px] border border-line-soft`}>
-                  <div className="flex min-h-[44px] items-center gap-3 px-3.5 py-2">
-                    <span className="min-w-0 flex-1 text-[13px] text-ink3">
-                      <span className="text-ink2">Sorted without you:</span> {sorted}
-                    </span>
-                    <button className="link flex-none" aria-expanded={sortedOpen} onClick={() => setSortedOpen(!sortedOpen)}>
-                      {sortedOpen ? "Hide" : "Show"}
-                    </button>
-                    <button className="link flex-none" onClick={() => setView("history")}>
-                      See all
-                    </button>
-                  </div>
-                  {sortedOpen &&
-                    bySender.map((hs) => {
-                      const h = hs[0];
-                      return (
-                        <button key={h.who} className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 border-t border-line-soft px-3.5 py-2.5 text-left transition-colors duration-150 hover:bg-hover sm:grid-cols-[minmax(0,170px)_minmax(0,1fr)_auto]" onClick={() => (hs.length > 1 ? setView("history") : setReading(h.email_id))} title={h.subject}>
-                          <span className="flex min-w-0 items-baseline gap-1.5">
-                            <span className="truncate text-[13px] font-medium text-ink">{h.who}</span>
-                            {hs.length > 1 && <span className="flex-none text-[12px] tabular-nums text-ink3">{hs.length}</span>}
-                          </span>
-                          <span className="truncate text-[13px] text-ink2 max-sm:hidden">{h.subject.replace(/^(re|fwd?):\s*$/i, "") || "(no subject)"}</span>
-                          <span className="max-w-[180px] truncate text-[12px] text-ink3">{h.what}</span>
-                        </button>
-                      );
-                    })}
-                </div>
+                <p className="mt-10 flex flex-wrap items-baseline gap-x-3 px-1 text-[13px] text-ink3">
+                  <span>Sorted without you since yesterday: {sorted}.</span>
+                  <button className="link" onClick={() => setView("history")}>
+                    See them
+                  </button>
+                </p>
               )}
-            </>
-          )}
-        </div>
+            </div>
+
+            {(show("calendar") || todos.length > 0) && (
+              <aside className="min-w-0 lg:sticky lg:top-4 lg:self-start" aria-label="Today">
+                {show("calendar") && (
+                  <section>
+                    {heading("Today")}
+                    {day()}
+                    {brief.changes.length > 0 && (
+                      <div className="mt-3 grid gap-1">
+                        {brief.changes.map((c) => (
+                          <div key={c.id} className="flex items-center gap-2 rounded-[10px] px-1 py-1 text-[12.5px] text-ink2">
+                            <Icon name="event" size={14} className="flex-none text-ink3" />
+                            <button className="min-w-0 flex-1 truncate text-left" title={c.text} onClick={() => (c.email_id ? setReading(c.email_id) : setView("meetings"))}>
+                              {c.text}
+                            </button>
+                            <button className="link flex-none" onClick={() => mail.undo(c.id).then(() => (addToast("info", "Undone"), refresh())).catch((e) => addToast("error", (e as Error).message))}>
+                              Undo
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                )}
+                {todos.length > 0 && (
+                  <section className={show("calendar") ? "mt-8" : ""}>
+                    {heading("To do", todos.length)}
+                    <ul className="grid gap-0.5">
+                      {todos.map((t) => {
+                        const done = t.options.find((o) => o.label === "Done");
+                        const overdue = !!t.due && t.due < today();
+                        return (
+                          <li key={t.key} className="group flex items-start gap-2.5 rounded-[10px] px-1 py-1.5 hover:bg-hover">
+                            <button aria-label={`Done: ${t.text}`} className="mt-[2px] grid h-[16px] w-[16px] flex-none place-items-center rounded-[4.5px] border border-ink4 bg-canvas text-transparent transition-colors duration-150 hover:border-ink hover:text-ink3" onClick={() => done && void answer(t, done)}>
+                              <Icon name="check" size={11} />
+                            </button>
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-[13.5px] leading-snug text-ink">{t.text}</span>
+                              <span className={`block text-[12px] ${overdue ? "text-wax-ink" : "text-ink3"}`}>{[overdue ? "Overdue" : "Due today", t.who !== "Todo" ? t.who : ""].filter(Boolean).join(", ")}</span>
+                            </span>
+                            <span className="flex flex-none gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
+                              {t.options
+                                .filter((o) => o.label !== "Done")
+                                .map((o) => (
+                                  <button key={o.pick} className="btn btn-plain btn-sm" onClick={() => void answer(t, o)}>
+                                    {o.label}
+                                  </button>
+                                ))}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
+                )}
+              </aside>
+            )}
+          </div>
+        )}
       </div>
-    </>
+    </div>
   );
 }

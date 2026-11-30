@@ -2094,7 +2094,7 @@ ok("nothing runs while paused or at Observe", () => {
 console.log("\nWriting, notifications and the Brief");
 const writing = await import("./writing.ts");
 const { inQuietHours, worthNotifying } = await import("./notify.ts");
-const { briefDay, briefSettings, supported } = await import("./brief.ts");
+const { briefDay, briefSettings } = await import("./brief.ts");
 
 ok("the opening and the sign-off of an email are read as lines", () => {
   const read = (t: string) => [writing.greetingOf(t), writing.closingOf(t, "Nadia Rahman")];
@@ -2174,17 +2174,24 @@ ok("quiet hours are the hours outside work, in the user's zone", () => {
   const night = { notification_quiet: true, working_hours: { start: "22:00", end: "06:00", days: [1], timezone: "UTC" } };
   assert.deepEqual(["2026-11-23T23:00:00Z", "2026-11-24T05:00:00Z", "2026-11-24T07:00:00Z"].map((x) => inQuietHours(night, new Date(x))), [false, false, true]);
 });
+const persona = await import("./persona.ts");
+const p1 = { answers: { "group:known": "draft", "group:hiring": "draft", "topic:jobs": "tell", "topic:money": "tell", "group:services": "quiet" } };
+const hiring = await persona.kindsOf(userId, { sender_email: "nancy@orac.teamtailor-mail.com", subject: "Thank you for applying" }, null, false, () => "stranger");
+const bank = await persona.kindsOf(userId, { sender_email: "no-reply@bank.example", subject: "Your payment is due" }, null, false, () => "stranger");
+ok("a sender and its topics are told apart in code, and what the user said for them decides", () => {
+  assert.deepEqual(hiring, { group: "hiring", topics: ["jobs"] });
+  assert.equal(bank.group, "services");
+  assert.equal(persona.handling(p1, hiring), "tell");
+  assert.equal(persona.handling(p1, bank), "tell");
+  assert.equal(persona.handling(p1, { group: "known", topics: ["money"] }), "draft");
+  assert.equal(persona.handling(p1, { group: "new", topics: [] }), null);
+  assert.equal(persona.handling(null, hiring), null);
+});
 ok("a Brief starts at its time, and counts from that time the day before", () => {
   const s = briefSettings({ time: "08:30", length: "endless", sections: ["handled", "nope"], tone: "rude" });
-  assert.deepEqual(s, { time: "08:30", length: "standard", sections: ["handled"], summary: true, tone: "plain", notify: true });
+  assert.deepEqual(s, { time: "08:30", length: "standard", sections: ["handled"], notify: true });
   assert.deepEqual(briefDay(s, "Asia/Dubai", new Date("2026-11-24T04:00:00Z")), { day: "2026-11-24", due: false, past: -30, since: "2026-11-23T04:30:00.000Z" });
   assert.deepEqual(briefDay(s, "Asia/Dubai", new Date("2026-11-24T18:00:00Z")), { day: "2026-11-24", due: true, past: 810, since: "2026-11-23T04:30:00.000Z" });
-});
-ok("the Brief's paragraph may name only what its lines do", () => {
-  const lines = "Needs the user today (2):\n- Maya Okafor: Reply drafted: Contract for the spring pilot\n- Todo: Send the report, due 2026-11-24";
-  assert.ok(supported("You have 2 things today. Maya Okafor is waiting on the contract, and a report is due.", lines));
-  assert.ok(!supported("You have 3 things today.", lines));
-  assert.ok(!supported("Today Priya is waiting on the contract.", lines));
 });
 const q0 = await (await import("./profile.ts")).ask(penUser, { text: "Do you deal with Bo?", about: "bo@x.example", options: [{ label: "Yes", pref: { kind: "sender", subject: "bo@x.example", value: "normal" } }, { label: "Not now" }] });
 const { data: asked } = await db.from("questions").select("id").eq("user_id", penUser).single();
@@ -2226,8 +2233,8 @@ const tells = [await tellBrief(penUser, { at: todayAt(7) }), await tellBrief(pen
 ok("the Brief is told once, after its time and the quiet hours, with its first lines", () => {
   assert.deepEqual(tells, [false, false, true, false]);
   assert.equal(told.length, 1);
-  assert.equal(told[0].subtitle, "2 things need you today");
-  assert.equal(told[0].body, "boss: Board slides\nann: Reply drafted: Contract for the pilot");
+  assert.equal(told[0].subtitle, "2 decisions wait for you");
+  assert.equal(told[0].body, "boss: Board slides\nann: Contract for the pilot");
 });
 await db.from("profiles").update({ brief_told: null, notification_quiet: false }).eq("id", penUser);
 const lateTell = await tellBrief(penUser, { at: todayAt(16) });
@@ -2488,7 +2495,7 @@ ok("who owes an answer is put off or dropped, and a follow-up drafted to them ta
   assert.equal(away13, undefined);
   assert.ok(!chased13.waiting.some((w) => w.email_id === s13));
   const n = chased13.needs.find((x) => x.email_id === s13);
-  assert.deepEqual([n?.who, n?.text], ["Dan Roe", "Follow-up drafted: About asked"]);
+  assert.deepEqual([n?.who, n?.text], ["Dan Roe", "Send the follow-up Tabellar wrote?"]);
 });
 
 // Every line of a Brief carries one to three answers.
@@ -2521,7 +2528,7 @@ await db.from("action_log").update({ created_at: hoursAgo(24) }).eq("user_id", p
 const tooSoon = (await penBrief(proofUser)).proof;
 ok("drafts sent unchanged are counted, shown after a week, once, and raise the level only when asked", () => {
   assert.deepEqual([keptCount.decided, keptCount.unchanged], [7, 5]);
-  assert.equal(shown1?.text, "5 of 7 drafts were sent unchanged");
+  assert.equal(shown1?.text, "5 of 7 drafts were sent unchanged. Let replies to people you know go out on their own?");
   assert.equal(anotherDay, null);
   assert.deepEqual(at1, { autonomy_level: "autopilot", autopilot_known_only: true, proof: "done" });
   assert.deepEqual(at2, { autonomy_level: "assist", proof: null });
@@ -2565,7 +2572,8 @@ const fakeTelegram = httpServer((req, res) => {
   let raw = "";
   req.on("data", (d) => (raw += d));
   req.on("end", async () => {
-    const [, token, method] = req.url!.match(/^\/bot([^/]+)\/(\w+)$/) ?? [];
+    // Reached straight, or through Tabellar+'s relay (/tg), which passes it on as it is.
+    const [, token, method] = req.url!.replace(/^\/tg(?=\/bot)/, "").match(/^\/bot([^/]+)\/(\w+)$/) ?? [];
     const body = JSON.parse(raw || "{}");
     const reply = (status: number, o: Record<string, unknown>) => (res.writeHead(status, { "Content-Type": "application/json" }), res.end(JSON.stringify({ ok: status === 200, error_code: status, ...o })));
     if (token !== tgToken) return reply(401, { description: "Unauthorized" });
@@ -2669,11 +2677,11 @@ const tgBrief = last();
 const tgBriefId = tgMessageId;
 const tgLines = ["1", "2", "3"].map((n) => tgBrief.text.split("\n").find((l: string) => l.startsWith(`${n}. `)));
 const nOf = (word: string) => String(tgLines.findIndex((l) => l?.includes(word)) + 1);
-const [nAsk, nLong, nTodo] = [nOf("Thursday"), nOf("Figures"), nOf("deposit")];
+const [nAsk, nLong, nTodo] = [nOf("Thursday"), nOf("Send the reply"), nOf("deposit")];
 ok("the Brief goes out in one message, each line with its answers, once the network is back", () => {
   assert.equal(tgTold, true);
   assert.equal(outs().length, 2);
-  assert.match(tgBrief.text, /^3 things need you\n/);
+  assert.match(tgBrief.text, /^3 decisions wait for you\n/);
   assert.deepEqual(buttons(tgBrief).map((b) => b.text).sort(), [`${nAsk} Discard`, `${nAsk} No`, `${nAsk} Yes`, `${nLong} Discard`, `${nLong} Read`, `${nTodo} Done`, `${nTodo} Next week`, `${nTodo} Tomorrow`].sort());
   for (const b of buttons(tgBrief)) assert.ok(Buffer.byteLength(b.callback_data) <= 64, b.callback_data);
 });
@@ -2686,7 +2694,7 @@ ok("a line shows the summary and the text its answers send, as it is; a longer t
   assert.equal(tgBrief.link_preview_options.is_disabled, true);
   for (const e of tgBrief.entities) assert.ok(e.offset >= 0 && e.length > 0 && e.offset + e.length <= tgBrief.text.length);
   const bold = tgBrief.entities.filter((e: { type: string }) => e.type === "bold").map((e: { offset: number; length: number }) => tgBrief.text.slice(e.offset, e.offset + e.length));
-  assert.deepEqual([...new Set(bold)], ["3 things need you", "Ann Lee"]);
+  assert.deepEqual([...new Set(bold)], ["3 decisions wait for you", "Ann Lee"]);
 });
 
 // One press, once.
@@ -2738,7 +2746,7 @@ ok("the same line in another message moves along; a button that is not there doe
 // A draft whose text is too long even alone is not offered for sending.
 const tgHuge = await ansDraft(tgLongMail, `Hi Ann,\n\n${"The figures are in the second sheet. ".repeat(200)}\n\nBest`);
 tgText("/brief");
-await until("the Brief again", () => last().text.includes("things need") || last().text.includes("thing needs"));
+await until("the Brief again", () => /decisions? waits? for you/.test(last().text));
 const tgHugeAt = buttons(last()).find((b) => b.text.endsWith("Read"))!;
 await tgPress(tgMessageId, tgHugeAt.callback_data);
 ok("a text too long to show whole is never offered for sending", () => {
@@ -2757,7 +2765,7 @@ tellAll({ title: "Ann Lee", subtitle: "Reply draft ready", body: "Asks which roo
 await telegram.idle();
 const tgNote = last();
 ok("new mail comes with its answers", () => {
-  assert.equal(tgNote.text, "Ann Lee: Reply drafted: Room\nAsks which room.\nTo ann@client.example: Hi Ann, Room 4. Best, Iris");
+  assert.equal(tgNote.text, "Ann Lee: Asks which room.\nSend the reply Tabellar wrote?\nTo ann@client.example: Hi Ann, Room 4. Best, Iris");
   assert.deepEqual(buttons(tgNote).map((b) => b.text), ["Send", "Discard"]);
 });
 await db.from("draft_emails").delete().eq("id", tgRoom);
@@ -2919,11 +2927,27 @@ await telegram.disconnect(ansUser);
   const reached = await telegram.telegramState(ansUser);
   ok("a token pasted where Telegram cannot be reached is kept, and the bot is set up once it can be", () => {
     assert.deepEqual([blocked.bot, blocked.reaching], [null, true]);
-    assert.match(String(blocked.error), /Telegram is blocked on this network. Turn on a VPN/);
+    assert.match(String(blocked.error), /Telegram is blocked on this network. Go through Tabellar\+/);
     assert.match(reached.code ?? "", /^[A-Z2-9]{8}$/);
     assert.equal(reached.error, null);
   });
   await telegram.disconnect(ansUser);
+  // Still blocked, the user lets Tabellar+ pass the requests on.
+  telegram.wire.base = "http://127.0.0.1:9";
+  telegram.wire.plus = realBase;
+  await telegram.connect(ansUser, tgToken);
+  const offered = await telegram.telegramState(ansUser);
+  await telegram.setRelay(ansUser, true);
+  await until("Telegram reached through Tabellar+", async () => (await telegram.telegramState(ansUser)).bot === "iris_mail_bot");
+  const relayed = await telegram.telegramState(ansUser);
+  ok("where Telegram is blocked, Tabellar+ is offered and the bot works through it", () => {
+    assert.deepEqual([offered.relayable, offered.relay], [true, false]);
+    assert.deepEqual([relayed.relay, relayed.error], [true, null]);
+    assert.match(relayed.code ?? "", /^[A-Z2-9]{8}$/);
+  });
+  await telegram.disconnect(ansUser);
+  telegram.wire.base = realBase;
+  telegram.wire.plus = "";
 }
 tgText("/brief");
 tellAll({ title: "Ann Lee", body: "x", emails: [tgNew] });

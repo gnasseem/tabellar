@@ -61,7 +61,7 @@ import * as automations from "./automations.ts";
 import * as telegram from "./telegram.ts";
 import * as persona from "./persona.ts";
 import { autostartInstalled, installAutostart, removeAutostart } from "./autostart.ts";
-import { brief, decisions, prepareBrief, proofShown } from "./brief.ts";
+import { brief, decisions, proofShown } from "./brief.ts";
 import { applyLabel, labelsBySender, labelsForPrompt, suggestLabels, userLabels } from "./labels.ts";
 import { mcpCall } from "./mcpCalls.ts";
 import { runAgentStepParallel, answerPendingQuestion } from "./agentLoop.ts";
@@ -592,10 +592,6 @@ export async function handleApi(req: Request, path: string): Promise<Response> {
     }
     // How much Tabellar asked of the user in the last seven days.
     if (path === "/briefing/decisions" && req.method === "GET") return json(await decisions(userId));
-    // The opening paragraph, written now if today's is not there yet.
-    if (path === "/briefing/summary" && req.method === "POST") {
-      return json({ summary: await prepareBrief(userId, { now: true }) });
-    }
 
     // ── GET /calendar/free-slots ───────────────────────────────────────────
     if (path === "/calendar/free-slots" && req.method === "GET") {

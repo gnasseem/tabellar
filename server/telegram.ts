@@ -295,7 +295,7 @@ async function render(userId: string, m: Omit<Message, "id">, quote = QUOTE): Pr
     else {
       const written = o.options.some((x) => x.sends !== undefined) || /^(draft|sending):/.test(l.key);
       let shown = true;
-      if (l.about && quote) put(`\n${clip(l.about, quote)}`);
+      if (l.about) put(`\n${clip(l.about, quote || 90)}`);
       if (written && o.shows) {
         const whole = l.full ? `To ${o.to}\n\n${o.shows}` : `To ${o.to}: ${inLine(o.shows)}`;
         shown = !l.hide && whole.length <= (l.full ? FULL : quote);
@@ -346,11 +346,12 @@ async function summariesOf(ids: (string | null)[]): Promise<Map<string, string>>
   return new Map(((data ?? []) as Row[]).map((r) => [String(r.email_id), line1(r.summary)]));
 }
 
+// Who, what their email says, then the decision: so it can be answered here.
 function lineOf(n: NeedItem, tz: string, today: string, summaries: Map<string, string>): Line {
   const who = n.who === "Todo" || n.who === "Tabellar" ? "" : n.who;
-  const text = n.kind === "question" ? n.shows.split("\n")[0] : n.kind === "meeting" && n.start ? `${n.text}, ${when(n.start, tz)}` : n.kind === "todo" ? `${n.text}${n.due && n.due < today ? ", overdue" : ", due today"}` : n.text;
-  const written = n.kind === "reply" || n.kind === "forward" || n.options.some((o) => o.sends !== undefined);
-  return { key: n.key, who, text: line1(text), about: written ? (summaries.get(String(n.email_id)) ?? "") : "" };
+  const said = n.about || summaries.get(String(n.email_id)) || "";
+  const decision = n.kind === "question" ? n.shows.split("\n")[0] : n.kind === "meeting" && n.start ? `${n.text} ${when(n.start, tz)}` : n.kind === "todo" ? `${n.text}${n.due && n.due < today ? ", overdue" : ", due today"}` : n.text;
+  return said ? { key: n.key, who, text: line1(said), about: line1(decision) } : { key: n.key, who, text: line1(decision), about: n.subject ? line1(n.subject) : "" };
 }
 
 // The Brief in one message: today's calendar, what needs the user and who they
@@ -360,7 +361,7 @@ async function briefMessage(userId: string, b: Brief, me: Row | null): Promise<O
   const tz = timeZone(me);
   const has = (section: string) => b.settings.sections.includes(section);
   const summaries = await summariesOf(b.needs.map((n) => n.email_id));
-  const head = [b.away, b.summary].filter((t): t is string => !!t);
+  const head = [b.away].filter((t): t is string => !!t);
   if (has("calendar")) {
     try {
       const cal = await userCalendar(userId);
@@ -378,9 +379,8 @@ async function briefMessage(userId: string, b: Brief, me: Row | null): Promise<O
   const tail: string[] = [];
   for (const d of b.digests) tail.push([clip(line1(d.title), 120), ...d.items.slice(0, 5).map((x) => `${x.who}: ${clip(line1(x.text), 100)}`), ...(d.items.length > 5 ? [`${d.items.length - 5} more`] : [])].join("\n"));
   if (b.more && has("needs")) tail.push(`${b.more} more in Tabellar`);
-  if (has("handled") && b.news.length) tail.push(["Worth knowing", ...b.news.map((n) => `${n.who}: ${clip(line1(n.text), 110)}`), ...(b.newsMore ? [`${b.newsMore} more`] : [])].join("\n"));
   if (has("handled") && b.handled.length) tail.push(`${b.handled.length} more sorted without you since yesterday`);
-  return { title: count ? `${count} ${count === 1 ? "thing needs" : "things need"} you` : "Nothing needs you", head: head.join("\n\n"), lines, tail: tail.join("\n\n") };
+  return { title: count ? `${count} ${count === 1 ? "decision waits" : "decisions wait"} for you` : "Nothing needs you today", head: head.join("\n\n"), lines, tail: tail.join("\n\n") };
 }
 
 // What there is to answer about an email: the reply Autopilot is about to

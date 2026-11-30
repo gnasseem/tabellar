@@ -1,23 +1,22 @@
 // Settings, Brief: when a new one starts, how long it is, what is in it and
-// whether a paragraph opens it. profiles.brief, read by server/brief.ts.
+// whether it goes out then. profiles.brief, read by server/brief.ts.
 import { useApp } from "../AppShell";
 import { Seg, Tick } from "../ui";
 import { Group, Row, Switch, useProfile } from "./parts";
 
 type Length = "short" | "standard" | "long";
-type Tone = "plain" | "warm" | "blunt";
-type Settings = { time: string; length: Length; sections: string[]; summary: boolean; tone: Tone; notify?: boolean };
+type Settings = { time: string; length: Length; sections: string[]; notify?: boolean };
 const SECTIONS = [
-  { id: "needs", label: "Needs you today" },
+  { id: "needs", label: "Decisions" },
   { id: "waiting", label: "Waiting on others" },
   { id: "calendar", label: "Today's calendar" },
-  { id: "handled", label: "What came in" },
+  { id: "handled", label: "What was sorted" },
 ];
 
 export default function Brief() {
   const { setView } = useApp();
   const { profile, save } = useProfile();
-  const b: Settings = { time: "08:00", length: "standard", sections: SECTIONS.map((s) => s.id), summary: true, tone: "plain", ...((profile.brief as Partial<Settings> | null) ?? {}) };
+  const b: Settings = { time: "08:00", length: "standard", sections: SECTIONS.map((s) => s.id), ...((profile.brief as Partial<Settings> | null) ?? {}) };
   const set = (patch: Partial<Settings>) => save({ brief: { ...b, ...patch } });
   return (
     <>
@@ -32,7 +31,7 @@ export default function Brief() {
         <Row name="Time" text="When a new Brief starts">
           <input type="time" className="input w-[120px]" value={b.time} onChange={(e) => e.target.value && set({ time: e.target.value })} aria-label="Time" />
         </Row>
-        <Row name="Length" text={{ short: "3 lines in each section", standard: "5 lines in each section", long: "10 lines in each section" }[b.length]}>
+        <Row name="Length" text={{ short: "3 decisions at a time", standard: "6 decisions at a time", long: "12 decisions at a time" }[b.length]}>
           <Seg<Length> value={b.length} onChange={(length) => set({ length })} options={[{ id: "short", label: "Short" }, { id: "standard", label: "Standard" }, { id: "long", label: "Long" }]} />
         </Row>
       </Group>
@@ -53,15 +52,10 @@ export default function Brief() {
         </div>
       </Group>
 
-      <Group title="Summary">
-        <Row name="A paragraph at the top" text="What matters today in two or three sentences">
-          <Switch label="A paragraph at the top" on={b.summary} onChange={(summary) => set({ summary })} />
+      <Group title="Sent to you">
+        <Row name="At its time" text="A notification, and the whole Brief with its answers on Telegram when it is connected">
+          <Switch label="Send the Brief at its time" on={b.notify !== false} onChange={(notify) => set({ notify })} />
         </Row>
-        {b.summary && (
-          <Row name="Tone">
-            <Seg<Tone> value={b.tone} onChange={(tone) => set({ tone })} options={[{ id: "plain", label: "Plain" }, { id: "warm", label: "Warm" }, { id: "blunt", label: "Blunt" }]} />
-          </Row>
-        )}
       </Group>
     </>
   );

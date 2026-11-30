@@ -840,17 +840,6 @@ export async function factsFromSent(sample: string): Promise<{ role: string; wor
   };
 }
 
-// The Brief's opening paragraph, from its own lines.
-export async function briefParagraph(lines: string, tone: string): Promise<string> {
-  const raw = await llm(
-    `Write the opening of someone's daily mail brief from the lines below, to them, as "you". Two or three sentences, under 60 words, plain text. Lead with what needs them most and name the people; when nothing needs them, say so in a few words, then give the news that matters most. Keep straight who is waiting on whom. Name people and companies as the lines do, never by an email address. Only what the lines say: no greeting, no advice, no names, numbers or times of your own. ${tone}`,
-    lines,
-    0.3,
-    400,
-  );
-  return raw.replace(/\s+/g, " ").replace(/\*/g, "").trim().slice(0, 600);
-}
-
 // What the user typed about their own time ("I have Machine Learning Mon and
 // Wed 10 to 11:30 until 15 December"), as events to put on the calendar.
 // Checked here: real days and times, the end after the start. The window

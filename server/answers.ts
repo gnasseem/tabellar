@@ -102,7 +102,7 @@ export async function undoAnswer(id: string): Promise<{ said?: string }> {
 async function lineOf(userId: string, key: string): Promise<Line | null> {
   const kind = key.slice(0, key.indexOf(":"));
   const id = key.slice(key.indexOf(":") + 1);
-  const of: Record<string, (userId: string, id: string) => Promise<Line | null>> = { draft, act: proposal, meeting, todo, question, back, read, wait, proof, sending, automation };
+  const of: Record<string, (userId: string, id: string) => Promise<Line | null>> = { draft, act: proposal, meeting, todo, question, back, read, asks, wait, proof, sending, automation };
   const line = of[kind] ? await of[kind](userId, id) : null;
   return line && { ...line, choices: line.choices.slice(0, MOST) };
 }
@@ -377,6 +377,26 @@ async function read(userId: string, id: string): Promise<Line | null> {
   return { to: "", shows: e.shows, choices: [seen, archive(userId, id), ...(await tomorrowFor(userId, id))] };
 }
 
+// Mail that asks the user and has nothing made for it: a reply written now
+// (it waits as a draft, its line takes this one's place), done, or tomorrow.
+async function asks(userId: string, id: string): Promise<Line | null> {
+  const e = await emailOf(userId, id);
+  if (!e || e.resolved_at) return null;
+  const write: Choice[] = modelConfigured()
+    ? [
+        {
+          label: "Draft a reply",
+          run: async () => {
+            const next = await replyInWords(userId, id, "");
+            return { said: "Reply drafted", next, undo: () => discardDrafts(userId, [next.slice(next.indexOf(":") + 1)]) };
+          },
+        },
+      ]
+    : [];
+  const done: Choice = { label: "Done", run: () => mailChange(userId, id, "Done", async () => db.from("emails").update({ resolved_at: new Date().toISOString() }).eq("id", id)) };
+  return { to: "", shows: e.shows, choices: [...write, done, ...(await tomorrowFor(userId, id))] };
+}
+
 // ── Who owes the user an answer ─────────────────────────────────────────────
 
 async function wait(userId: string, id: string): Promise<Line | null> {
@@ -509,7 +529,8 @@ async function proof(userId: string): Promise<Line | null> {
 export async function emailOfKey(userId: string, key: string): Promise<string | null> {
   const [kind, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
   const of = async (table: string) => ((await db.from(table).select("email_id").eq("id", id).eq("user_id", userId).maybeSingle()).data?.email_id as string | null) ?? null;
-  if (kind === "read" || kind === "back") return id;
+  if (kind === "read" || kind === "back" || kind === "asks") return id;
+  if (kind === "question") return of("questions");
   if (kind === "draft") return of("draft_emails");
   if (kind === "act") return of("action_log");
   if (kind === "sending") return of("scheduled_emails");
@@ -520,6 +541,8 @@ export async function emailOfKey(userId: string, key: string): Promise<string | 
 
 // What the user wants to say to an email, written as a reply in their
 // style; it waits as a draft, and its line has the answers a draft has.
+// Without words nothing is decided for them: what is theirs to decide is
+// left as answers in the draft.
 export async function replyInWords(userId: string, emailId: string, words: string): Promise<string> {
   if (!modelConfigured()) throw said("No AI model is set up, so nothing can be written", 409);
   const { data: e } = await db.from("emails").select("*").eq("id", emailId).eq("user_id", userId).maybeSingle();

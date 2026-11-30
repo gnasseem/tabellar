@@ -113,7 +113,7 @@ export async function brief(userId: string, { all: every = false } = {}): Promis
   const { day: today, since } = briefDay(settings, zoneOf(profile));
   const max = LENGTHS[settings.length];
 
-  const [drafts, proposals, meetings, todos, questions, recent, prefs, owed, back, hidden, unread, placed, gathered, events, leaving, asking] = await Promise.all([
+  const [drafts, proposals, meetings, todos, questions, recent, prefs, owed, back, hidden, unread, placed, gathered, events, leaving, askingMail] = await Promise.all([
     db.from("draft_emails").select("id, email_id, subject, to_addresses, forward, created_at").eq("user_id", userId).or("email_id.not.is.null,forward.not.is.null").order("created_at", { ascending: false }).limit(200),
     db.from("action_log").select("id, kind, email_id, summary, detail, hash, created_at").eq("user_id", userId).eq("status", "proposed").or("kind.neq.label,source.eq.automation").order("created_at", { ascending: false }).limit(200),
     db.from("meetings").select("id, email_id, title, start_time, as_written").eq("user_id", userId).eq("status", "proposed").order("start_time", { ascending: true }).limit(100),
@@ -232,7 +232,7 @@ export async function brief(userId: string, { all: every = false } = {}): Promis
   // Mail that asks the user, with nothing made for it: no draft (they deal with
   // it themselves, or Tabellar was told to only tell them), not answered in its
   // thread since, nothing done about it. One line a thread.
-  const asks = ((asking.data ?? []) as Row[]).filter((e) => !listed.has(String(e.id)) && place.get(String(e.id)) !== "out" && !stops(pick(prefs, String(e.sender_email ?? ""), String(e.subject ?? "")), "notify"));
+  const asks = ((askingMail.data ?? []) as Row[]).filter((e) => !listed.has(String(e.id)) && place.get(String(e.id)) !== "out" && !stops(pick(prefs, String(e.sender_email ?? ""), String(e.subject ?? "")), "notify"));
   const askThreads = [...new Set(asks.map((e) => String(e.thread_id ?? "")).filter(Boolean))];
   const lastSent = new Map<string, string>();
   const actedOn = new Set<string>();
@@ -405,7 +405,7 @@ async function proofLine(userId: string, profile: Row | null, day: string): Prom
   const k = await draftsKept(userId);
   if (!k.first || Date.now() - new Date(k.first).getTime() < PROOF_DAYS * DAY || k.decided < PROOF_FROM || k.unchanged < k.decided * PROOF_SHARE) return null;
   const o = await options(userId, "proof:");
-  return o && { key: "proof:", kind: "proof", who: "Tabellar", text: `${k.unchanged} of ${k.decided} drafts were sent unchanged`, email_id: null, id: "", ...o };
+  return o && { key: "proof:", kind: "proof", who: "Tabellar", text: `${k.unchanged} of ${k.decided} drafts were sent unchanged. Let replies to people you know go out on their own?`, about: "", subject: "", email_id: null, id: "", ...o };
 }
 
 // It was on screen today: it is not brought up on another day.

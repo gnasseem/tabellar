@@ -113,7 +113,7 @@ const CALLS: Record<string, (userId: string, a: Args) => Promise<unknown>> = {
       Promise.all(
         list.map(async (n) => {
           const o = await options(userId, n.key, { program: true });
-          return { key: n.key, who: n.who, what: n.text, ...(n.email_id ? { email_id: n.email_id } : {}), ...(n.due ? { due: n.due } : {}), ...(n.start ? { start: n.start } : {}), ...(o?.shows ? { shows: o.shows } : {}), answers: (o?.options ?? []).map((x) => ({ pick: x.pick, label: x.label })) };
+          return { key: n.key, who: n.who, what: n.text, ...(n.subject ? { subject: n.subject } : {}), ...(n.about ? { email_says: n.about } : {}), ...(n.email_id ? { email_id: n.email_id } : {}), ...(n.due ? { due: n.due } : {}), ...(n.start ? { start: n.start } : {}), ...(o?.shows ? { shows: o.shows } : {}), answers: (o?.options ?? []).map((x) => ({ pick: x.pick, label: x.label })) };
         }),
       );
     return { away: b.away, needs_the_user: await lines(b.needs), owes_the_user_an_answer: (await lines(b.waiting)).map((w, i) => ({ ...w, since: b.waiting[i].sent_at })), worth_knowing: b.news.map((n) => ({ who: n.who, subject: n.subject, summary: n.text, asks: n.asks, what: n.what })), handled: b.handled.map((h) => ({ who: h.who, subject: h.subject, what: h.what })), digests: b.digests };
