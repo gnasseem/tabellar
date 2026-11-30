@@ -434,7 +434,7 @@ export type Provider = { id: string; name: string; format: ModelConfig["format"]
 // Tabellar+ is first where it is offered: its code is exchanged for a model
 // key of the person's own (activatePlus), at the gateway the service names
 // (OpenRouter or Vercel's AI Gateway).
-const PLUS: Provider = { id: "plus", name: "Tabellar+", format: "openai", baseUrl: "https://openrouter.ai/api/v1", keyUrl: "" };
+const PLUS: Provider = { id: "plus", name: "Tabellar+", format: "openai", baseUrl: "https://openrouter.ai/api/v1", keyUrl: PLUS_URL };
 
 export const PROVIDERS: Provider[] = [
   ...(PLUS_URL ? [PLUS] : []),
@@ -510,20 +510,22 @@ export async function listModels(p: Provider, base: string, key: string): Promis
 
 // Exchange a Tabellar+ code for a model key with a monthly limit, and use it
 // for both slots. Mail goes from here to the model, never through Tabellar+.
-export async function activatePlus(code: string): Promise<void> {
+// A friend's code comes back with one of the person's own, to keep.
+export async function activatePlus(code: string): Promise<string | undefined> {
   const r = await fetch(`${PLUS_URL}/api/key`, { method: "POST", signal: AbortSignal.timeout(30_000), headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code.trim() }) });
-  const d = (await r.json().catch(() => ({}))) as { key?: string; baseUrl?: string; careful?: string; fast?: string; error?: string };
+  const d = (await r.json().catch(() => ({}))) as { key?: string; baseUrl?: string; careful?: string; fast?: string; code?: string; error?: string };
   if (!r.ok || !d.key || !d.careful || !d.fast) throw new Error(d.error ?? "Tabellar+ could not be reached. Try again in a minute.");
   const slot = (model: string): ModelConfig => ({ provider: "plus", format: PLUS.format, baseUrl: gatewayOf(d.baseUrl), model });
   saveModel("careful", slot(d.careful), d.key);
   saveModel("fast", slot(d.fast));
+  return d.code;
 }
 
 // At each start: a Tabellar+ server takes up its model, and the models are
 // those Tabellar+ uses now.
 export async function refreshPlus(): Promise<void> {
   if (!PLUS_URL) return;
-  if (process.env.TABELLAR_PLUS_CODE && !loadConfig().model) return activatePlus(process.env.TABELLAR_PLUS_CODE);
+  if (process.env.TABELLAR_PLUS_CODE && !loadConfig().model) return void (await activatePlus(process.env.TABELLAR_PLUS_CODE));
   const config = loadConfig();
   if (config.model?.provider !== "plus" && config.fastModel?.provider !== "plus") return;
   const d = (await (await fetch(`${PLUS_URL}/api/models`, { signal: AbortSignal.timeout(30_000) })).json()) as { careful?: string; fast?: string };
@@ -651,9 +653,9 @@ export async function handleSetup(req: Request, path: string): Promise<Response>
 
     if (path === "/plus" && req.method === "POST") {
       if (!PLUS_URL) return json({ error: "Tabellar+ is not offered here." }, 400);
-      await activatePlus(String(body.code ?? ""));
+      const own = await activatePlus(String(body.code ?? ""));
       await modelChosen();
-      return json({ ok: true });
+      return json({ ok: true, code: own });
     }
 
     if (path === "/model" && req.method === "POST") {

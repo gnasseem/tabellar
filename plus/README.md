@@ -38,7 +38,8 @@ Backups are the machine's (Hetzner's daily backups keep 7). Microsoft's app need
 In `plus/`, `docker compose exec plus node plus/server.ts` and:
 
 - `invite plus` or `invite plusplus`: a code without a payment, printed as a link. A free code can have its own monthly model limit in dollars and an end in months: `invite plus 1 6` costs at most $1 a month and stops after six months. A Tabellar+ code costs only its model use, about $0.50 a month for 160 emails a week on the Gemma models; a Tabellar++ code also takes a sixth of the machine.
-- `list`, `end <id>`.
+- `gift plus <uses>` or `gift plusplus <uses>`, with the same dollars and months: one short code (`XXXX-XXXX-XXXX`) for friends, good for that many people, printed with a link to the front page that fills it in. Each who enters it, on the front page or (for Tabellar+) in Tabellar's own code field, gets a code of their own as if invited. `gift plus 5 1 6`: five friends, $1 a month each, six months.
+- `list`, `end <id>`, `end <gift>` (its uses left are gone; those who used it keep theirs).
 - `update tabellar-hosted`, after `git pull` and the `docker build` above: every server on the new image, keeping its data.
 
 ```bash

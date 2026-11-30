@@ -8,7 +8,9 @@
 //   node plus/server.ts invite <plan> [dollars] [months]
 //                                          a code without paying (plus, plusplus), with its
 //                                          own monthly limit and, if given, an end
-//   node plus/server.ts end <id>           end a subscription
+//   node plus/server.ts gift <plan> <uses> [dollars] [months]
+//                                          one short code for friends, good for that many
+//   node plus/server.ts end <id or gift>   end a subscription, or a gift's last uses
 //   node plus/server.ts list
 //   node plus/server.ts update <image>     every server to a new image
 //   node plus/server.ts check              asserts, against fakes
@@ -40,7 +42,11 @@ CREATE TABLE IF NOT EXISTS people (
   id TEXT PRIMARY KEY, plan TEXT NOT NULL, code_hash TEXT NOT NULL UNIQUE, status TEXT NOT NULL, key_hash TEXT, key_where TEXT, app TEXT, machine TEXT,
   subscription TEXT UNIQUE, seen_at TEXT, ends_at TEXT, error TEXT, created_at TEXT NOT NULL,
   limit_usd REAL NOT NULL DEFAULT ${LIMIT_USD}, free_until TEXT
+);
+CREATE TABLE IF NOT EXISTS gifts (
+  code_hash TEXT PRIMARY KEY, plan TEXT NOT NULL, uses_left INTEGER NOT NULL, limit_usd REAL NOT NULL, months INTEGER, created_at TEXT NOT NULL
 )`);
+type Gift = { code_hash: string; plan: Plan; uses_left: number; limit_usd: number; months: number | null; created_at: string };
 const one = (where: string, ...v: string[]) => db.prepare(`SELECT * FROM people WHERE ${where}`).get(...v) as Person | undefined;
 const many = (where: string, ...v: string[]) => db.prepare(`SELECT * FROM people WHERE ${where}`).all(...v) as Person[];
 function set(id: string, fields: Partial<Person>): void {
@@ -59,20 +65,60 @@ function add(plan: Plan, codeHash: string, subscription: string | null = null, l
   return one("id = ?", id)!;
 }
 
-// A code given away: its own monthly limit, so a gift costs at most that, and,
-// with months, an end, after which it stops like a cancelled subscription.
-async function invite(plan: string, dollars?: string, months?: string): Promise<{ person: Person; code: string }> {
-  if (plan !== "plus" && plan !== "plusplus") throw new Error("invite plus, or invite plusplus");
-  if (plan === "plusplus" && full()) throw new Error("All servers are taken.");
+// An error whose message is for the person who sent the request.
+const refused = (status: number, message: string) => Object.assign(new Error(message), { status, shown: true });
+
+// What a code given away allows: its own monthly limit, so it costs at most
+// that, and, with months, an end, after which it stops like a cancelled subscription.
+function terms(plan: string, dollars?: string, months?: string): { plan: Plan; limit: number; months: number | null } {
+  if (plan !== "plus" && plan !== "plusplus") throw new Error("The plan is plus or plusplus.");
   const limit = dollars === undefined ? LIMIT_USD : Number(dollars);
   if (!(limit >= (keysAt() === "vercel" ? 1 : 0) && limit <= 50)) throw new Error(`The monthly limit is in dollars, ${keysAt() === "vercel" ? 1 : 0} to 50.`);
   const count = months === undefined ? null : Number(months);
   if (count !== null && !(Number.isInteger(count) && count > 0)) throw new Error("Months is a whole number above 0.");
-  const until = count === null ? null : new Date(Date.now() + count * 30 * DAY).toISOString();
+  return { plan, limit, months: count };
+}
+
+// A code of one person's own, given away.
+async function invite(plan: string, dollars?: string, months?: string): Promise<{ person: Person; code: string }> {
+  const t = terms(plan, dollars, months);
+  if (t.plan === "plusplus" && full()) throw refused(402, "All Tabellar++ servers are taken for now. Try again later.");
+  const limit = t.limit;
+  const until = t.months === null ? null : new Date(Date.now() + t.months * 30 * DAY).toISOString();
   const code = randomBytes(32).toString("base64url");
-  const person = add(plan, hash(code), null, limit, until);
-  if (plan === "plusplus") await makeServer(person.id);
+  const person = add(t.plan, hash(code), null, limit, until);
+  if (t.plan === "plusplus") await makeServer(person.id);
   return { person, code };
+}
+
+// A gift: one short code to hand to friends, good for a number of people. Each
+// who enters it gets a code of their own, as if invited, and one use is gone.
+const GIFT_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const giftForm = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, "");
+function gift(plan: string, uses: string, dollars?: string, months?: string): string {
+  const t = terms(plan, dollars, months);
+  const count = Number(uses);
+  if (!(Number.isInteger(count) && count > 0 && count <= 100)) throw new Error("Uses is a whole number, 1 to 100.");
+  const letters = [...randomBytes(12)].map((b) => GIFT_LETTERS[b & 31]).join("");
+  db.prepare("INSERT INTO gifts (code_hash, plan, uses_left, limit_usd, months, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(hash(letters), t.plan, count, t.limit, t.months, new Date().toISOString());
+  return letters.match(/.{4}/g)!.join("-");
+}
+const giftOf = (code: string) => db.prepare("SELECT * FROM gifts WHERE code_hash = ?").get(hash(giftForm(code))) as Gift | undefined;
+async function redeem(code: string, only?: Plan): Promise<{ person: Person; code: string } | undefined> {
+  if (giftForm(code).length !== 12) return undefined;
+  const g = giftOf(code);
+  if (!g) return undefined;
+  if (only && g.plan !== only) throw refused(400, `This code is for Tabellar++, which runs in a browser. Open ${env("PUBLIC_URL")} and enter it there.`);
+  if (db.prepare("UPDATE gifts SET uses_left = uses_left - 1 WHERE code_hash = ? AND uses_left > 0").run(g.code_hash).changes !== 1) {
+    throw refused(404, "This code has been used up.");
+  }
+  try {
+    return await invite(g.plan, String(g.limit_usd), g.months === null ? undefined : String(g.months));
+  } catch (e) {
+    db.prepare("UPDATE gifts SET uses_left = uses_left + 1 WHERE code_hash = ?").run(g.code_hash);
+    throw e;
+  }
 }
 
 // Swapped by `check`.
@@ -407,14 +453,22 @@ const server = createServer(async (req, res) => {
         return json(token ? 200 : 202, token ? { token } : { waiting: true });
       }
     }
+    if (req.method === "POST" && url.pathname === "/api/redeem") {
+      const r = await redeem(String(JSON.parse((await bodyOf(req, 4096)).toString("utf8") || "{}").code ?? ""));
+      if (!r) return json(404, { error: "That code is not right. Check it and try again." });
+      return json(200, { plan: r.person.plan, code: r.code });
+    }
     if (req.method === "POST" && (url.pathname === "/api/key" || url.pathname === "/api/status")) {
-      const p = byCode(String(JSON.parse((await bodyOf(req, 4096)).toString("utf8") || "{}").code ?? ""));
+      const code = String(JSON.parse((await bodyOf(req, 4096)).toString("utf8") || "{}").code ?? "");
+      // In Tabellar, a gift's code works where a person's own does.
+      const given = !byCode(code) && url.pathname === "/api/key" ? await redeem(code, "plus") : undefined;
+      const p = given?.person ?? byCode(code);
       if (!p) return json(404, { error: "That is not a Tabellar+ code, or the payment has not arrived yet." });
       if (url.pathname === "/api/status") {
         return json(200, { plan: p.plan, status: p.status, ends_at: p.ends_at, link: p.status === "active" && p.machine ? `https://${hostOf(p)}/?code=${derive("first", p.id)}` : null });
       }
       if (p.status !== "active") return json(402, { error: "This subscription has ended." });
-      return json(200, { ...(await modelKey(p.id)), ...MODELS });
+      return json(200, { ...(await modelKey(p.id)), ...MODELS, ...(given ? { code: given.code } : {}) });
     }
     if (url.pathname === "/api/models") return json(200, MODELS);
     // Caddy asks before it gets a certificate for a name.
@@ -439,8 +493,9 @@ const server = createServer(async (req, res) => {
     return send(404, page("Not found", "<h1>Not found</h1>"));
   } catch (e) {
     const status = [400, 402, 404, 413].includes((e as { status?: number }).status ?? 0) ? (e as { status: number }).status : 500;
+    const shown = (e as { shown?: boolean }).shown || status === 402;
     console.error(`[plus] ${req.method} ${url.pathname}:`, (e as Error).message);
-    if (!res.headersSent) json(status, { error: status === 402 ? (e as Error).message : "Something went wrong. Try again in a minute." });
+    if (!res.headersSent) json(status, { error: shown ? (e as Error).message : "Something went wrong. Try again in a minute." });
   }
 });
 
@@ -450,19 +505,27 @@ const [command, argument] = process.argv.slice(2);
 if (command === "invite") {
   const { person, code } = await invite(argument ?? "", process.argv[4], process.argv[5]);
   console.log(`${person.id}, up to $${person.limit_usd} a month${person.free_until ? `, until ${person.free_until.slice(0, 10)}` : ""}\n${env("PUBLIC_URL")}/start#${code}`);
+} else if (command === "gift") {
+  const code = gift(argument ?? "", process.argv[4] ?? "", process.argv[5], process.argv[6]);
+  console.log(`${code}\n${env("PUBLIC_URL")}/#${code}`);
 } else if (command === "list") {
+  for (const g of db.prepare("SELECT * FROM gifts WHERE uses_left > 0").all() as Gift[]) {
+    console.log(["gift", g.plan, `${g.uses_left} left`, `$${g.limit_usd}`, g.months ? `${g.months} months` : "", g.created_at.slice(0, 10)].join("\t"));
+  }
   for (const p of many("1 = 1")) {
     const paid = p.subscription ? "paid" : `free${p.free_until ? ` until ${p.free_until.slice(0, 10)}` : ""}`;
     console.log([p.id, p.plan, p.status, `$${p.limit_usd}`, paid, p.app ?? "", p.ends_at ?? "", p.error ?? ""].join("\t"));
   }
 } else if (command === "end") {
   const p = one("id = ?", argument ?? "");
-  if (!p) throw new Error("No such id.");
-  await end(p);
+  const g = p ? undefined : giftOf(argument ?? "");
+  if (g) db.prepare("UPDATE gifts SET uses_left = 0 WHERE code_hash = ?").run(g.code_hash);
+  else if (p) await end(p);
+  else throw new Error("No such id or gift.");
 } else if (command === "update") {
   await updateServers(argument ?? env("IMAGE"));
 } else if (command === "check") {
-  await (await import("./check.ts")).check({ add, byCode, invite, derive, end, expected, hash, hostOf, makeServer, modelKey, one, paid, resume, server, signed, sweep, updateServers, wire });
+  await (await import("./check.ts")).check({ add, byCode, gift, invite, derive, end, expected, hash, hostOf, makeServer, modelKey, one, paid, resume, server, signed, sweep, updateServers, wire });
 } else {
   if (env("MASTER").length < 32) throw new Error("MASTER has to be set, at least 32 characters.");
   server.listen(Number(env("PORT", "8080")), () => console.log("Tabellar+ is running."));

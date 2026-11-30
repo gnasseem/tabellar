@@ -424,6 +424,7 @@ export function CloudPanel({ state, slot, current: model, refresh, onSaved }: Pa
       {providerId === "plus" ? (
         <PlusForm
           current={current?.provider === "plus" && current.ready}
+          url={provider.keyUrl}
           onSaved={async () => {
             await refresh();
             onSaved?.();
@@ -554,15 +555,17 @@ const HINTS: Record<string, string> = {
 };
 
 // Tabellar+: one code, no key and no model to choose. Both slots are set.
-function PlusForm({ current, onSaved }: { current: boolean; onSaved: () => Promise<void> }) {
+function PlusForm({ current, url, onSaved }: { current: boolean; url: string; onSaved: () => Promise<void> }) {
   const [code, setCode] = useState("");
+  const [own, setOwn] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const use = async () => {
     setBusy(true);
     setError("");
     try {
-      await setupPost("/plus", { code });
+      const r = await setupPost<{ code?: string }>("/plus", { code });
+      setOwn(r.code ?? "");
       setCode("");
       await onSaved();
     } catch (e) {
@@ -587,6 +590,17 @@ function PlusForm({ current, onSaved }: { current: boolean; onSaved: () => Promi
           {busy ? "Checking" : "Use it"}
         </button>
       </div>
+      <p className="text-xs leading-normal text-ink2">
+        A code from a friend works here too. No code?{" "}
+        <a href={url} target="_blank" rel="noreferrer" className="link">
+          Get Tabellar+ or Tabellar++
+        </a>
+      </p>
+      {own && (
+        <p className="text-xs leading-normal text-ink2">
+          Tabellar+ is on. This is your own code, for another computer; keep it like a password: <span className="select-all font-mono text-ink">{own}</span>
+        </p>
+      )}
       <p className="text-xs leading-normal text-ink2">The mail being read goes from {here()} straight to the model, at companies that keep none of it. It does not pass through Tabellar.</p>
       <ErrorLine text={error} />
     </form>

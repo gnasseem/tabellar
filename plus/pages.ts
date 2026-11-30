@@ -7,6 +7,7 @@ const STYLE = `:root{--bg:#fff;--ink:#23211f;--ink2:#57534f;--line:#e6e3df;--wax
 h1{color:var(--ink);font-size:1.9rem;line-height:1.2;margin:0 0 .75rem}h2{color:var(--ink);font-size:1.1rem;margin:0}a{color:var(--wax)}
 .plans{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));margin:2rem 0}.plan{border:1px solid var(--line);border-radius:14px;padding:1.25rem}.price{color:var(--ink);font-size:1.5rem;font-weight:650}
 button,.go{display:inline-block;font:inherit;font-weight:600;border:0;border-radius:10px;padding:.6rem 1.1rem;background:var(--wax);color:var(--bg);cursor:pointer;text-decoration:none}button:disabled{opacity:.5;cursor:default}
+form{display:flex;flex-wrap:wrap;gap:.5rem;margin:.75rem 0 0}input{font:inherit;flex:1;min-width:12rem;padding:.55rem .75rem;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);text-transform:uppercase}
 code{display:block;padding:.75rem;border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere;color:var(--ink);user-select:all}.small{font-size:.875rem}`;
 
 export function page(title: string, body: string): string {
@@ -22,6 +23,23 @@ export function checkoutPage(o: { open: boolean; full: boolean; token: string; s
 <div class="plan"><h2>Tabellar+</h2><p>Tabellar on your own computer, with the AI included. No API key. Your mail goes from your computer to the model, at companies that keep none of it, and not through us.</p>${buy("Tabellar+", o.plus, false)}</div>
 <div class="plan"><h2>Tabellar++</h2><p>Everything in Tabellar+, on a server of your own that works with your computer off, opened from any browser with a passkey. For Outlook, iCloud, Fastmail, Yahoo, and Gmail with an app password.</p>${buy("Tabellar++", o.plusplus, o.full)}</div>
 </div>
+<div class="plan"><h2>Have a code?</h2><p>A code from a friend gives you either plan for free.</p>
+<form id="redeem"><input id="gift" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" aria-label="Your code"><button>Use it</button></form><p id="said" class="small" role="status"></p></div>
+<script>
+const form = document.getElementById("redeem"), gift = document.getElementById("gift"), said = document.getElementById("said");
+gift.value = decodeURIComponent(location.hash.slice(1));
+form.onsubmit = async (e) => {
+  e.preventDefault();
+  const b = form.querySelector("button");
+  b.disabled = true;
+  said.textContent = "One moment. A Tabellar++ server takes a minute.";
+  const r = await fetch("/api/redeem", { method: "POST", body: JSON.stringify({ code: gift.value }) }).catch(() => null);
+  const d = r ? await r.json().catch(() => ({})) : {};
+  if (r && r.ok && d.code) return void (location.href = "/start#" + d.code);
+  said.textContent = d.error || "That did not work. Try again in a minute.";
+  b.disabled = false;
+};
+</script>
 <p class="small">Tabellar++ keeps your mail on a server we look after, backed up daily for 7 days; your sign-ins there are encrypted. We do not read your mail, but nothing technical would stop whoever looks after that server. When you leave, the server stays 30 days so you can move out, then it is deleted, and its backups within 7 days.</p>
 <p class="small"><a href="https://github.com/gnasseem/tabellar">Tabellar is open source.</a></p>
 ${
