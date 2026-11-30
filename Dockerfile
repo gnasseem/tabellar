@@ -1,4 +1,5 @@
-FROM node:24-slim AS build
+# JavaScript only, so it builds natively even for another platform.
+FROM --platform=$BUILDPLATFORM node:24-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY frontend/package.json frontend/
