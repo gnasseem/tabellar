@@ -46,7 +46,7 @@ form.onsubmit = async (e) => {
   b.disabled = false;
 };
 </script>
-<p class="small">Tabellar++ keeps your mail on a server we look after, backed up daily for 7 days; your sign-ins there are encrypted. We do not read your mail, but nothing technical would stop whoever looks after that server. When you leave, the server stays 30 days so you can move out, then it is deleted, and its backups within 7 days.</p>
+<p class="small">Tabellar++ keeps your mail on a server we look after, backed up weekly, each backup kept 4 weeks; your sign-ins there are encrypted. We do not read your mail, but nothing technical would stop whoever looks after that server. When you leave, the server stays 30 days so you can move out, then it is deleted, and its backups within 4 weeks.</p>
 <p class="small">${selling ? "Monthly, cancel any time. Payments are handled by Paddle. " : ""}<a href="${SITE}/terms.html">Terms</a> · <a href="${SITE}/privacy.html">Privacy</a> · <a href="https://github.com/gnasseem/tabellar">Tabellar is open source</a></p>
 ${
   selling

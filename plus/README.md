@@ -7,16 +7,24 @@ Two plans, one service (`server.ts`, `pages.ts`), one Node process with one SQLi
 
 ## Running it
 
-One Linux machine with Docker: a DigitalOcean Droplet (Ubuntu 24.04, Basic, 4 GB and 2 CPUs, with your SSH key and Backups on) holds the service and about six Tabellar++ servers. Give it a Cloud Firewall that lets in only 22, 80 and 443 (Docker's published ports go around `ufw`). Then a name whose subdomains all point at it: a wildcard DNS record `*.DOMAIN` and `DOMAIN` itself, or with no domain `1-2-3-4.sslip.io` for the machine at 1.2.3.4. Changing `DOMAIN` later changes every server's address, and passkeys made at the old one stop working.
+One Linux machine with Docker: a DigitalOcean Droplet (Ubuntu 24.04, Basic, with your SSH key and weekly Backups on). The smallest, 512 MB for $4 a month, holds the service and one Tabellar++ server (`MAX_SERVERS=1`), with swap and the image built on a Mac (below); each further GB holds about two more, and Resize changes it in place. Give it a Cloud Firewall that lets in only 22, 80 and 443 (Docker's published ports go around `ufw`). Then a name whose subdomains all point at it: a wildcard DNS record `*.DOMAIN` and `DOMAIN` itself, or with no domain `1-2-3-4.sslip.io` for the machine at 1.2.3.4. Changing `DOMAIN` later changes every server's address, and passkeys made at the old one stop working.
 
 ```bash
 ssh root@<the Droplet's address>
+fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab
 curl -fsSL https://get.docker.com | sh
 git clone https://github.com/gnasseem/tabellar && cd tabellar
 docker build --target hosted -t tabellar-hosted .
 cd plus
 nano .env
 docker compose up -d --build
+```
+
+Under 2 GB, skip the `docker build` of `tabellar-hosted` there (it builds the whole interface) and build it on a Mac with Docker (Colima) instead, then send it over:
+
+```bash
+docker buildx build --platform linux/amd64 --target hosted -t tabellar-hosted --load .
+docker save tabellar-hosted | gzip | ssh root@<the Droplet's address> 'gunzip | docker load'
 ```
 
 `plus/.env` (never in git or in an image):
@@ -31,7 +39,7 @@ docker compose up -d --build
 | `PADDLE_WEBHOOK_SECRET`, `PADDLE_CLIENT_TOKEN`, `PADDLE_PRICE_PLUS`, `PADDLE_PRICE_PLUSPLUS`, `PADDLE_SANDBOX=1` | payments, not used for now. Once set, anyone can pay, with the webhook at `/paddle` and the `subscription.*` events, and `PUBLIC_URL/plus` and `PUBLIC_URL/plusplus` open that plan's checkout. Without them both plans are by invitation: codes from `invite` and `gift` are the only way in |
 | `TELEGRAM_MANAGER`, `TELEGRAM_MANAGER_TOKEN` | the bot that makes Telegram bots in one tap: its username and token, with "Bot management" turned on in BotFather. Its webhook is `/telegram` |
 
-Backups are the Droplet's (Backups, daily, keep 7). Microsoft's app needs `PUBLIC_URL/oauth/microsoft` as a redirect URI. Tabellar offers Tabellar+ when `PLUS_URL` in `server/config.ts` is set.
+Backups are the Droplet's (weekly, each kept 4 weeks). Microsoft's app needs `PUBLIC_URL/oauth/microsoft` as a redirect URI. Tabellar offers Tabellar+ when `PLUS_URL` in `server/config.ts` is set.
 
 ## Commands
 
