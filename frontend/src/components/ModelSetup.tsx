@@ -555,7 +555,7 @@ const HINTS: Record<string, string> = {
 };
 
 // Tabellar+: one code, no key and no model to choose. Both slots are set.
-function PlusForm({ current, url, onSaved }: { current: boolean; url: string; onSaved: () => Promise<void> }) {
+export function PlusForm({ current, url, onSaved }: { current: boolean; url: string; onSaved: () => Promise<void> }) {
   const [code, setCode] = useState("");
   const [own, setOwn] = useState("");
   const [busy, setBusy] = useState(false);

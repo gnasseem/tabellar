@@ -52,6 +52,13 @@ export async function getSetupState(): Promise<SetupState> {
   return r.json();
 }
 
+export async function setupGet<T>(path: string): Promise<T> {
+  const r = await fetch(`/api/setup${path}`, { headers: headers() });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok || data.error) throw new Error(data.error ?? `Tabellar answered ${r.status}`);
+  return data as T;
+}
+
 export async function setupPost<T = Record<string, unknown>>(path: string, body: unknown = {}): Promise<T> {
   const r = await fetch(`/api/setup${path}`, { method: "POST", headers: headers(), body: JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));

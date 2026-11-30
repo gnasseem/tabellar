@@ -518,6 +518,8 @@ export async function activatePlus(code: string): Promise<string | undefined> {
   const slot = (model: string): ModelConfig => ({ provider: "plus", format: PLUS.format, baseUrl: gatewayOf(d.baseUrl), model });
   saveModel("careful", slot(d.careful), d.key);
   saveModel("fast", slot(d.fast));
+  // Kept to show the plan and its allowance in Settings, Plan.
+  secrets.set("plus-code", d.code ?? code.trim());
   return d.code;
 }
 
@@ -594,6 +596,40 @@ async function state() {
   };
 }
 
+// Settings, Plan: which plan this Tabellar is on, and what is left of it.
+// A Tabellar++ server is one with a public name; Tabellar+ is a model from it.
+async function planState() {
+  const config = loadConfig();
+  const plusplus = !!process.env.TABELLAR_PUBLIC_URL && !!PLUS_URL;
+  const plus = config.model?.provider === "plus" || config.fastModel?.provider === "plus";
+  const code = process.env.TABELLAR_PLUS_CODE || secrets.get("plus-code");
+  let status: { status?: string; limit?: number; left?: number | null; until?: string | null } | null = null;
+  if ((plus || plusplus) && code) {
+    status = await fetch(`${PLUS_URL}/api/status`, { method: "POST", signal: AbortSignal.timeout(15_000), body: JSON.stringify({ code }) })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+  }
+  return {
+    plan: plusplus ? "plusplus" : plus ? "plus" : "free",
+    offered: !!PLUS_URL,
+    url: PLUS_URL,
+    status: status && { active: status.status === "active", limit: status.limit ?? null, left: status.left ?? null, until: status.until ?? null },
+    // The codes panel, only where the Tabellar+ dashboard's secret is kept.
+    admin: !!PLUS_URL && !!secrets.get("plus-admin"),
+  };
+}
+
+// The codes panel passes its calls on to the Tabellar+ dashboard, with the secret.
+async function planAdmin(what: string, body: Record<string, unknown>): Promise<unknown> {
+  const secret = secrets.get("plus-admin");
+  if (!PLUS_URL || !secret) throw new Error("Codes are managed from the Mac that runs Tabellar+.");
+  if (!["overview", "codes", "end"].includes(what)) throw new Error("Unknown");
+  const r = await fetch(`${PLUS_URL}/api/admin/${what}`, { method: "POST", signal: AbortSignal.timeout(60_000), headers: { Authorization: `Bearer ${secret}` }, body: JSON.stringify(body) });
+  const d = (await r.json().catch(() => ({}))) as { error?: string };
+  if (!r.ok) throw new Error(d.error ?? "Tabellar+ could not be reached. Try again in a minute.");
+  return d;
+}
+
 // `path` is the route without its /api/setup prefix.
 export async function handleSetup(req: Request, path: string): Promise<Response> {
   const body = req.method === "POST" ? ((await req.json().catch(() => ({}))) as Record<string, string | boolean | undefined>) : {};
@@ -657,6 +693,9 @@ export async function handleSetup(req: Request, path: string): Promise<Response>
       await modelChosen();
       return json({ ok: true, code: own });
     }
+
+    if (path === "/plan" && req.method === "GET") return json(await planState());
+    if (path.startsWith("/plan/admin/") && req.method === "POST") return json(await planAdmin(path.slice("/plan/admin/".length), body));
 
     if (path === "/model" && req.method === "POST") {
       const slot: Slot = body.slot === "fast" ? "fast" : "careful";

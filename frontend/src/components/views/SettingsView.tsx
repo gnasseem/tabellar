@@ -7,6 +7,7 @@ import Accounts, { RETURN_TAB } from "../settings/Accounts";
 import Appearance from "../settings/Appearance";
 import Brief from "../settings/Brief";
 import General from "../settings/General";
+import Plan from "../settings/Plan";
 import { HoursAndCalendar, Notifications } from "../settings/Notifications";
 import { Saved } from "../settings/parts";
 import SignaturesAndTemplates from "../settings/Signatures";
@@ -19,6 +20,7 @@ import Writing from "../settings/Writing";
 const SECTIONS = [
   { id: "general", label: "General" },
   { id: "accounts", label: "Accounts" },
+  { id: "plan", label: "Plan" },
   { id: "you", label: "You and your writing" },
   { id: "brief", label: "Brief and notifications" },
   { id: "appearance", label: "Appearance" },
@@ -102,6 +104,7 @@ export default function SettingsView() {
             <h2 className="mb-6 font-brand text-[28px] font-[620] leading-none text-ink">{SECTIONS.find((s) => s.id === section)!.label}</h2>
             {section === "general" && <General />}
             {section === "accounts" && <Accounts />}
+            {section === "plan" && <Plan />}
             {section === "you" && (
               <>
                 <Part id="about" title="About you">

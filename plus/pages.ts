@@ -154,7 +154,7 @@ async function load() {
   $("note").textContent = (d.keys ? "Model keys come from " + d.keys + ". " : "No model keys yet: codes cannot get a key. ") + "Tabellar++ servers: " + d.servers.used + " of " + d.servers.max + ".";
   $("people").replaceChildren();
   if (!d.people.length) row($("people"), ["Nobody yet."]);
-  for (const p of d.people) row($("people"), [PLAN[p.plan], "$" + p.limit + " a month", p.status === "active" ? (p.until ? "until " + day(p.until) : "no end") : "ended" + (p.ends_at ? ", server kept until " + day(p.ends_at) : ""), p.seen_at ? "seen " + day(p.seen_at) : "not used yet", p.error || ""], p.status === "active" ? ender(p.id, "this person's " + PLAN[p.plan]) : null);
+  for (const p of d.people) row($("people"), [PLAN[p.plan], "$" + p.limit + " a month", p.status === "active" ? (p.until ? "until " + day(p.until) : "no end") : "ended" + (p.ends_at ? ", server kept until " + day(p.ends_at) : ""), p.using ? "in use" : "not used yet", p.error || ""], p.status === "active" ? ender(p.id, "this person's " + PLAN[p.plan]) : null);
   $("codes").replaceChildren();
   if (!d.codes.length) row($("codes"), ["None."]);
   for (const g of d.codes) row($("codes"), [PLAN[g.plan], "$" + g.limit + " a month", g.months ? g.months + " months" : "no end", "made " + day(g.created_at)], ender(g.id, "this unused code"));

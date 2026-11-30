@@ -444,7 +444,7 @@ function overview() {
     servers: { used: many("plan = 'plusplus'").length, max: MAX_SERVERS },
     people: many("1 = 1 ORDER BY created_at DESC").map((p) => ({
       id: p.id, plan: p.plan, status: p.status, limit: p.limit_usd, until: p.free_until, ends_at: p.ends_at, paid: !!p.subscription,
-      server: p.app ? `https://${hostOf(p)}` : null, seen_at: p.seen_at, error: p.error, created_at: p.created_at,
+      server: p.app ? `https://${hostOf(p)}` : null, using: !!p.key_hash || !!p.machine, error: p.error, created_at: p.created_at,
     })),
     codes: unused.map((g) => ({ id: g.code_hash.slice(0, 10), plan: g.plan, limit: g.limit_usd, months: g.months, created_at: g.created_at })),
   };
@@ -529,7 +529,8 @@ const server = createServer(async (req, res) => {
       const p = given?.person ?? byCode(code);
       if (!p) return json(404, { error: "That is not a Tabellar+ code, or the payment has not arrived yet." });
       if (url.pathname === "/api/status") {
-        return json(200, { plan: p.plan, status: p.status, ends_at: p.ends_at, link: p.status === "active" && p.machine ? `https://${hostOf(p)}/?code=${derive("first", p.id)}` : null });
+        const left = p.status === "active" && p.key_hash && p.key_where ? await keys.left(p.key_where, p.key_hash).catch(() => null) : null;
+        return json(200, { plan: p.plan, status: p.status, ends_at: p.ends_at, limit: p.limit_usd, until: p.free_until, left, link: p.status === "active" && p.machine ? `https://${hostOf(p)}/?code=${derive("first", p.id)}` : null });
       }
       if (p.status !== "active") return json(402, { error: "This subscription has ended." });
       return json(200, { ...(await modelKey(p.id)), ...MODELS, ...(given ? { code: given.code } : {}) });
