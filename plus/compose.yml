@@ -1,0 +1,28 @@
+# The Tabellar+ service on one machine, with Caddy in front of it and of every
+# Tabellar++ server (plus/README.md). Settings are in plus/.env.
+services:
+  plus:
+    build: { context: .., target: plus }
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - plus-data:/data
+      # It makes the Tabellar++ containers.
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks: [front]
+  caddy:
+    image: caddy:2.10
+    container_name: caddy
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN is missing from plus/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    networks: [front]
+volumes:
+  plus-data:
+  caddy-data:
+networks:
+  front:

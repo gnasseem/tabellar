@@ -46,7 +46,7 @@ Set `TABELLAR_HOME` to run against a different data folder (default `~/.tabellar
 bin/         tabellar.js, the command: runs server/tabellar.ts in a checkout, dist/tabellar.js in the npm package
 server/      one Node process, no runtime dependencies
 frontend/    React + Tailwind, built with Vite to frontend/dist, served by the server
-plus/        Tabellar+, a service of its own: codes, capped model keys, a server per Always on subscriber, Paddle's webhook (`node plus/server.ts check` with PLUS_DB=:memory:)
+plus/        the Tabellar+ service, of its own: codes, capped model keys (Vercel's AI Gateway or OpenRouter) for Tabellar+, a container per Tabellar++ subscriber behind Caddy on the same machine (compose.yml), Paddle's webhook (`node plus/server.ts check` with PLUS_DB=:memory:)
 docs/        the public home page (install and plans) and privacy policy, served by GitHub Pages (Google's consent screen links to them, and wants the paragraph on the Google account); its pictures are the app's window with made-up mail
 ```
 

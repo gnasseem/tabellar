@@ -432,7 +432,8 @@ async function modelChosen(): Promise<void> {
 export type Provider = { id: string; name: string; format: ModelConfig["format"]; baseUrl: string; keyUrl: string; suggested?: string };
 
 // Tabellar+ is first where it is offered: its code is exchanged for a model
-// key of the person's own (activatePlus), and the rest is OpenRouter.
+// key of the person's own (activatePlus), at the gateway the service names
+// (OpenRouter or Vercel's AI Gateway).
 const PLUS: Provider = { id: "plus", name: "Tabellar+", format: "openai", baseUrl: "https://openrouter.ai/api/v1", keyUrl: "" };
 
 export const PROVIDERS: Provider[] = [
@@ -511,9 +512,9 @@ export async function listModels(p: Provider, base: string, key: string): Promis
 // for both slots. Mail goes from here to the model, never through Tabellar+.
 export async function activatePlus(code: string): Promise<void> {
   const r = await fetch(`${PLUS_URL}/api/key`, { method: "POST", signal: AbortSignal.timeout(30_000), headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code.trim() }) });
-  const d = (await r.json().catch(() => ({}))) as { key?: string; careful?: string; fast?: string; error?: string };
+  const d = (await r.json().catch(() => ({}))) as { key?: string; baseUrl?: string; careful?: string; fast?: string; error?: string };
   if (!r.ok || !d.key || !d.careful || !d.fast) throw new Error(d.error ?? "Tabellar+ could not be reached. Try again in a minute.");
-  const slot = (model: string): ModelConfig => ({ provider: "plus", format: PLUS.format, baseUrl: PLUS.baseUrl, model });
+  const slot = (model: string): ModelConfig => ({ provider: "plus", format: PLUS.format, baseUrl: gatewayOf(d.baseUrl), model });
   saveModel("careful", slot(d.careful), d.key);
   saveModel("fast", slot(d.fast));
 }
@@ -528,6 +529,14 @@ export async function refreshPlus(): Promise<void> {
   const d = (await (await fetch(`${PLUS_URL}/api/models`, { signal: AbortSignal.timeout(30_000) })).json()) as { careful?: string; fast?: string };
   if (config.model?.provider === "plus" && d.careful) saveModel("careful", { ...config.model, model: d.careful });
   if (config.fastModel?.provider === "plus" && d.fast) saveModel("fast", { ...config.fastModel, model: d.fast });
+}
+
+// Only the two gateways Tabellar+ uses, so the service cannot send mail elsewhere.
+const GATEWAYS = ["https://openrouter.ai/api/v1", "https://ai-gateway.vercel.sh/v1"];
+function gatewayOf(baseUrl: string | undefined): string {
+  if (!baseUrl) return PLUS.baseUrl;
+  if (!GATEWAYS.includes(baseUrl)) throw new Error("Tabellar+ named a model service Tabellar does not know.");
+  return baseUrl;
 }
 
 // The key saved for this provider.

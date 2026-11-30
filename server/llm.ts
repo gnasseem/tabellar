@@ -114,6 +114,8 @@ async function openai({ baseUrl, model, provider }: ModelConfig, key: string, re
     body.provider = { data_collection: "deny", allow_fallbacks: true, ...(plus ? { zdr: true } : {}) };
     if (req.reasoning) body.reasoning = { effort: "medium" };
   }
+  // Vercel's AI Gateway: with Tabellar+, only providers that keep nothing.
+  if (plus && baseUrl.includes("ai-gateway.vercel.sh")) body.providerOptions = { gateway: { zeroDataRetention: true } };
   const send = () =>
     fetch(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",

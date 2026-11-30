@@ -1,0 +1,19 @@
+# The service at DOMAIN, and each Tabellar++ server at tabellar-<id>.DOMAIN,
+# reached by that name on the network the service gave it. A certificate is
+# made only for a name the service knows (/caddy).
+{
+	on_demand_tls {
+		ask http://plus:8080/caddy
+	}
+}
+
+{$DOMAIN} {
+	reverse_proxy plus:8080
+}
+
+https:// {
+	tls {
+		on_demand
+	}
+	reverse_proxy {host}:4848
+}

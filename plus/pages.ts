@@ -1,4 +1,4 @@
-// The three pages of Tabellar+: what it is and paying, after paying, and the
+// The three pages of the Tabellar+ service: what it is and paying, after paying, and the
 // plain one. Colours are the app's.
 
 const STYLE = `:root{--bg:#fff;--ink:#23211f;--ink2:#57534f;--line:#e6e3df;--wax:#a33a24}
@@ -13,16 +13,16 @@ export function page(title: string, body: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>${STYLE}</style></head><body><main>${body}</main></body></html>`;
 }
 
-export function checkoutPage(o: { open: boolean; full: boolean; token: string; sandbox: boolean; plus: string; always: string }): string {
+export function checkoutPage(o: { open: boolean; full: boolean; token: string; sandbox: boolean; plus: string; plusplus: string }): string {
   const buy = (plan: string, price: string, closed: boolean) => (o.open && o.token && price && !closed ? `<button data-price="${price}">Choose ${plan}</button>` : `<button disabled>${closed ? "Full for now" : "By invitation for now"}</button>`);
   return page(
     "Tabellar+",
-    `<h1>Tabellar+</h1><p>Tabellar is free, and all of it stays free. Tabellar+ is for what needs someone else's computer.</p>
+    `<h1>Tabellar+ and Tabellar++</h1><p>Tabellar is free, and all of it stays free. These are for what needs someone else's computer.</p>
 <div class="plans">
-<div class="plan"><h2>Plus</h2><p>Tabellar on your own computer, with the AI included. No API key. Your mail goes from your computer to the model, at companies that keep none of it, and not through us.</p>${buy("Plus", o.plus, false)}</div>
-<div class="plan"><h2>Always on</h2><p>A server of your own that works with your computer off, opened from any browser with a passkey, with the AI included. For Outlook, iCloud, Fastmail, Yahoo, and Gmail with an app password.</p>${buy("Always on", o.always, o.full)}</div>
+<div class="plan"><h2>Tabellar+</h2><p>Tabellar on your own computer, with the AI included. No API key. Your mail goes from your computer to the model, at companies that keep none of it, and not through us.</p>${buy("Tabellar+", o.plus, false)}</div>
+<div class="plan"><h2>Tabellar++</h2><p>Everything in Tabellar+, on a server of your own that works with your computer off, opened from any browser with a passkey. For Outlook, iCloud, Fastmail, Yahoo, and Gmail with an app password.</p>${buy("Tabellar++", o.plusplus, o.full)}</div>
 </div>
-<p class="small">Always on keeps your mail on a server we look after, on an encrypted disk, backed up for 14 days. We do not read it, but nothing technical would stop whoever looks after that server. When you leave, the server stays 30 days so you can move out, then it is deleted, and its backups within 14 days.</p>
+<p class="small">Tabellar++ keeps your mail on a server we look after, backed up daily for 7 days; your sign-ins there are encrypted. We do not read your mail, but nothing technical would stop whoever looks after that server. When you leave, the server stays 30 days so you can move out, then it is deleted, and its backups within 7 days.</p>
 <p class="small"><a href="https://github.com/gnasseem/tabellar">Tabellar is open source.</a></p>
 ${
   o.open && o.token
@@ -60,10 +60,10 @@ const look = async (n) => {
     show("No subscription found");
     return add("p", "If you have just paid, wait a minute and reload this page. Otherwise open the link you were given.");
   }
-  if (s.status !== "active") { show("This subscription has ended"); return s.plan === "always" ? add("p", "Your server is deleted after " + new Date(s.ends_at).toLocaleDateString() + ".") : undefined; }
-  if (s.plan === "always" && !s.link) { show("Making your server"); add("p", "This takes a minute or two."); return setTimeout(look, 3000, 0); }
+  if (s.status !== "active") { show("This subscription has ended"); return s.plan === "plusplus" ? add("p", "Your server is deleted after " + new Date(s.ends_at).toLocaleDateString() + ".") : undefined; }
+  if (s.plan === "plusplus" && !s.link) { show("Making your server"); add("p", "This takes a minute or two."); return setTimeout(look, 3000, 0); }
   show("Ready");
-  if (s.plan === "always") {
+  if (s.plan === "plusplus") {
     add("p", "Open it and make a passkey. Keep the address: it is yours.");
     add("p", "").appendChild(Object.assign(document.createElement("a"), { className: "go", href: s.link, textContent: "Open my Tabellar" }));
   } else add("p", "In Tabellar, choose Tabellar+ under Settings, Models, Cloud, and paste this code.");
