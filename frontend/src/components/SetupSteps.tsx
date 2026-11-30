@@ -5,6 +5,7 @@ import { createClient } from "@/lib/db";
 import { LABEL_COLORS, slugOf } from "@/lib/labelColors";
 import { api, formatBytes, type Onboarding } from "@/lib/setup";
 import { useTimeLeft } from "./ModelSetup";
+import { PersonaList, usePersona } from "./HowYouWork";
 
 // The frame every first-run step is set in, and the steps that use the mail
 // read meanwhile: About you, Examples, and People and labels. The flow itself
@@ -670,6 +671,44 @@ export function PeopleStep({ onNext }: { onNext: () => void }) {
         </ul>
       )}
       {failed && <p className="mt-2 text-xs text-danger">{failed}</p>}
+    </Step>
+  );
+}
+
+// How the user deals with mail: who and what gets a draft, only a word, a
+// question first, or nothing; and how they write. Every answer saves as it is
+// pressed, so Continue only moves on.
+export function WorkStep({ onNext }: { onNext: () => void }) {
+  const { state, error, save } = usePersona();
+  const answered = Object.keys(state?.persona?.answers ?? {}).length;
+  return (
+    <Step
+      title="How do you deal with mail?"
+      text="Tabellar decides the way you would. Pick what fits; what you leave as it is holds as shown, and Settings, About you changes it later."
+      actions={
+        <Go
+          onClick={async () => {
+            // The answers as shown count, pressed or not.
+            if (state) await save({ answers: Object.fromEntries(state.questions.filter((q) => !(q.id in (state.persona?.answers ?? {}))).map((q) => [q.id, q.options[0].value])) });
+            onNext();
+          }}
+        >
+          Continue
+        </Go>
+      }
+      stage={
+        <Sheet title="What this changes" note={answered ? `${answered} answered` : undefined}>
+          <ul className="grid gap-2.5 py-1 text-[14px] leading-snug text-ink2">
+            <li><b className="font-medium text-ink">Draft a reply</b>: a reply in your words waits for your yes.</li>
+            <li><b className="font-medium text-ink">Tell me, no draft</b>: it is in your Brief and on your phone, and you answer it yourself.</li>
+            <li><b className="font-medium text-ink">Ask me first</b>: Tabellar asks once about a new sender, then remembers.</li>
+            <li><b className="font-medium text-ink">Keep it out of my way</b>: sorted and labelled, never a notification.</li>
+          </ul>
+        </Sheet>
+      }
+    >
+      {!state ? <Waiting lines={6} text="" /> : <PersonaList state={state} save={save} />}
+      {error && <p className="mt-2 text-xs text-danger">{error}</p>}
     </Step>
   );
 }

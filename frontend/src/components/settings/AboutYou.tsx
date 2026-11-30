@@ -8,6 +8,17 @@ import { api } from "@/lib/outcomes";
 import { useApp } from "../AppShell";
 import { EmailField, useContacts } from "../EmailAutocomplete";
 import { AddButton, Group, LineField, Lines, loadingLines, Row, Saved } from "./parts";
+import { PersonaList, usePersona } from "../HowYouWork";
+
+// The start questions, kept here to change.
+function HowYouWork() {
+  const { state, error, save } = usePersona();
+  return (
+    <Group title="How you deal with mail" note="Who and what gets a draft, only a word, a question first, or nothing. People and domains below come first.">
+      {!state ? (error ? <p className="py-2 text-danger">{error}</p> : loadingLines) : <PersonaList state={state} save={save} />}
+    </Group>
+  );
+}
 
 const supabase = createClient();
 
@@ -176,6 +187,8 @@ export default function AboutYou() {
         })}
         {lines("fact", facts, "Works on the payments team", "Fact")}
       </Group>
+
+      <HowYouWork />
 
       {of("rule").length > 0 && (
         <Group title="Rules" note="For what Tabellar makes from mail. A new one is a sentence in Automations.">

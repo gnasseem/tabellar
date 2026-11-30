@@ -17,7 +17,7 @@ import { bulkHeaders, jobSystem, ownAddresses } from "./senders.ts";
 import { planNew } from "./engine.ts";
 import { labelsBySender, userLabels } from "./labels.ts";
 
-export const STEPS = ["mailboxes", "model", "about", "examples", "people", "level"] as const;
+export const STEPS = ["mailboxes", "model", "about", "examples", "people", "work", "level"] as const;
 const LEVELS = ["observe", "suggest", "assist", "autopilot"];
 const NO_REPLY = /no.?reply|do.?not.?reply|notifications?@|mailer|bounce/i;
 const lc = (s: unknown) => String(s ?? "").trim().toLowerCase();

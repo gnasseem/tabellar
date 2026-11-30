@@ -59,6 +59,7 @@ import { wallIn } from "./rules.ts";
 import { answer, applyPref, feedback, namesOf, profileContext, reopen, setPref, type Feedback } from "./profile.ts";
 import * as automations from "./automations.ts";
 import * as telegram from "./telegram.ts";
+import * as persona from "./persona.ts";
 import { autostartInstalled, installAutostart, removeAutostart } from "./autostart.ts";
 import { brief, decisions, prepareBrief, proofShown } from "./brief.ts";
 import { applyLabel, labelsBySender, labelsForPrompt, suggestLabels, userLabels } from "./labels.ts";
@@ -283,6 +284,18 @@ export async function handleApi(req: Request, path: string): Promise<Response> {
 
     // ── The first run (onboarding.ts) ───────────────────────────────────────
     //   GET  /onboarding                       step, first read, model, local download
+    // ── How the user handles mail (persona.ts) ──────────────────────────────
+    //   GET  /persona   the questions, with the answers so far
+    //   POST /persona {answers, never_wait}
+    if (path === "/persona") {
+      if (req.method === "POST") {
+        const b = (await req.json()) as { answers?: Record<string, unknown>; never_wait?: unknown };
+        await persona.savePersona(userId, b);
+      }
+      const org = await persona.orgOf(userId);
+      return json({ org, questions: persona.questions(org), persona: await persona.personaOf(userId) });
+    }
+
     //   POST /onboarding/step {step}
     //   GET  /onboarding/about                 POST {role, work, never, removed}
     //   GET  /onboarding/examples              POST /onboarding/examples/answer {kind, address, emailId, answer}

@@ -8,7 +8,7 @@ import { appearanceOf, applyAppearance, useTheme, type ThemeChoice } from "@/lib
 import { api, formatBytes, setupPost, type Onboarding, type SetupState } from "@/lib/setup";
 import { CloudPanel, ErrorLine, Icon, LocalPanel, localPair, modelLabel, ProgressBar, RadioDot, ui, useLocalJob, useSetupState, useTimeLeft } from "./ModelSetup";
 import AddMailbox, { SignIn } from "./AddMailbox";
-import { AboutStep, ExamplesStep, FlowContext, Go, PeopleStep, Sheet, Step } from "./SetupSteps";
+import { AboutStep, ExamplesStep, FlowContext, Go, PeopleStep, Sheet, Step, WorkStep } from "./SetupSteps";
 import { confirmLevel, type Level } from "./Sidebar";
 
 // The first run: what Tabellar is, the mailboxes (the first read starts the
@@ -20,13 +20,14 @@ import { confirmLevel, type Level } from "./Sidebar";
 // comes back to it. Settings opens the same steps again (`again`), from the
 // mailboxes on, without holding the engine.
 
-type StepId = "welcome" | "mailboxes" | "model" | "about" | "examples" | "people" | "level";
+type StepId = "welcome" | "mailboxes" | "model" | "about" | "examples" | "people" | "work" | "level";
 const STEPS: { id: Exclude<StepId, "welcome">; title: string }[] = [
   { id: "mailboxes", title: "Mail" },
   { id: "model", title: "Model" },
   { id: "about", title: "About you" },
   { id: "examples", title: "Examples" },
   { id: "people", title: "People" },
+  { id: "work", title: "How you work" },
   { id: "level", title: "Level" },
 ];
 const ORDER: StepId[] = ["welcome", ...STEPS.map((s) => s.id)];
@@ -157,6 +158,7 @@ export default function Welcome({ session, error, again = false }: { session?: S
   else if (step === "about") content = <AboutStep onNext={next} />;
   else if (step === "examples") content = <ExamplesStep onNext={next} />;
   else if (step === "people") content = <PeopleStep onNext={next} />;
+  else if (step === "work") content = <WorkStep onNext={next} />;
   else content = <LevelStep again={again} current={String(profile.autonomy_level ?? "suggest")} />;
 
   return <FlowContext.Provider value={{ header, steps: failure || !state ? [] : steps, onboarding, back: failure || !state ? undefined : previous, userId }}>{content}</FlowContext.Provider>;

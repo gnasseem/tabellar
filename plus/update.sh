@@ -27,6 +27,10 @@ EOF
   exit 0
 fi
 
+# One at a time: the timer and a hand-run `now` may meet.
+exec 9>/run/tabellar-update.lock
+flock -n 9 || exit 0
+
 git fetch -q origin main
 if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] && [ "$1" != now ]; then exit 0; fi
 git reset -q --hard origin/main
