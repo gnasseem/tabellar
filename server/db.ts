@@ -276,6 +276,7 @@ const SCHEMA: Record<string, { cols: Record<string, string>; unique?: string[][]
     cols: {
       user_id: "uuid pk", bot: "text !", token_ref: "text !", chat: "int", who: "text",
       code: "text", code_until: "time", next: "int ! =0", messages: "json ! =[]",
+      relay: "bool ! =false",
     },
   },
   // Ask: one row per conversation, its messages kept whole.

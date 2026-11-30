@@ -409,9 +409,27 @@ async function claimed(username: string, claim: string): Promise<string | null> 
   return telegram("getManagedBotToken", { user_id: e.bot });
 }
 
+// ── Telegram where it is blocked ────────────────────────────────────────────
+
+// Some networks (in the UAE, at some universities) cut off Telegram's bot
+// service while the rest of the internet works. A Tabellar there that asked
+// for it reaches its own bot through here: the request is passed on as it is,
+// only to api.telegram.org, only the methods Tabellar uses, and nothing of it
+// is written down.
+const RELAYED = new Set(["getMe", "deleteWebhook", "setMyCommands", "getUpdates", "sendMessage", "editMessageText", "editMessageReplyMarkup", "answerCallbackQuery", "sendChatAction", "deleteMessage"]);
+const RELAY_PATH = /^\/tg\/bot(\d{5,20}:[\w-]{30,60})\/(\w+)$/;
+const relayWire = { fetch: (url: string, init: RequestInit) => fetch(url, { ...init, signal: AbortSignal.timeout(75_000) }) };
+
+async function relay(req: IncomingMessage, token: string, method: string): Promise<{ status: number; body: string }> {
+  if (!RELAYED.has(method)) return { status: 404, body: JSON.stringify({ ok: false, error_code: 404, description: "Not relayed" }) };
+  const body = await bodyOf(req, 64_000);
+  const r = await relayWire.fetch(`https://api.telegram.org/bot${token}/${method}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: body.length ? body.toString("utf8") : "{}", redirect: "error" });
+  return { status: r.status, body: await r.text() };
+}
+
 // ── The service ─────────────────────────────────────────────────────────────
 
-const full = () => many("plan = 'plusplus'").length >= MAX_SERVERS;
+const full =() => many("plan = 'plusplus'").length >= MAX_SERVERS;
 
 async function bodyOf(req: IncomingMessage, max: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -446,6 +464,11 @@ const server = createServer(async (req, res) => {
       if (secret.length !== want.length || !timingSafeEqual(Buffer.from(secret), Buffer.from(want))) return json(401, { error: "No" });
       made(JSON.parse((await bodyOf(req, 100_000)).toString("utf8")));
       return json(200, { ok: true });
+    }
+    const relayed = req.method === "POST" ? RELAY_PATH.exec(url.pathname) : null;
+    if (relayed) {
+      const r = await relay(req, relayed[1], relayed[2]);
+      return send(r.status, r.body, "application/json");
     }
     if (req.method === "POST" && url.pathname.startsWith("/api/telegram/")) {
       const b = JSON.parse((await bodyOf(req, 4096)).toString("utf8") || "{}");
@@ -497,7 +520,8 @@ const server = createServer(async (req, res) => {
   } catch (e) {
     const status = [400, 402, 404, 413].includes((e as { status?: number }).status ?? 0) ? (e as { status: number }).status : 500;
     const shown = (e as { shown?: boolean }).shown || status === 402;
-    console.error(`[plus] ${req.method} ${url.pathname}:`, (e as Error).message);
+    // A relayed path holds a bot's token: never written down.
+    console.error(`[plus] ${req.method} ${url.pathname.replace(/^\/tg\/.*/, "/tg/...")}:`, (e as Error).message);
     if (!res.headersSent) json(status, { error: shown ? (e as Error).message : "Something went wrong. Try again in a minute." });
   }
 });
@@ -527,7 +551,7 @@ if (command === "invite") {
 } else if (command === "update") {
   await updateServers(argument ?? env("IMAGE"));
 } else if (command === "check") {
-  await (await import("./check.ts")).check({ add, byCode, gift, invite, derive, end, expected, hash, hostOf, makeServer, modelKey, one, paid, resume, server, signed, sweep, updateServers, wire });
+  await (await import("./check.ts")).check({ relayWire, add, byCode, gift, invite, derive, end, expected, hash, hostOf, makeServer, modelKey, one, paid, resume, server, signed, sweep, updateServers, wire });
 } else {
   if (env("MASTER").length < 32) throw new Error("MASTER has to be set, at least 32 characters.");
   server.listen(Number(env("PORT", "8080")), () => console.log("Tabellar+ is running."));

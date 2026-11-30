@@ -136,6 +136,20 @@ export async function check(t: Parts): Promise<void> {
     assert.deepEqual([...keys.values()].map((k) => k.limit), [0.5]);
   });
 
+  const relayed: string[] = [];
+  t.relayWire.fetch = async (url: string, init: RequestInit) => (relayed.push(`${url} ${init.body}`), new Response(JSON.stringify({ ok: true, result: { username: "tabellar_x_bot" } }), { status: 200 }));
+  const tok = "123456789:" + "a".repeat(35);
+  const passed1 = await post(`/tg/bot${tok}/getMe`, {});
+  const refusedM = await post(`/tg/bot${tok}/setWebhook`, { url: "https://evil.example" });
+  const badPath = await fetch(`${base}/tg/bot${tok}/getMe/x`, { method: "POST" });
+  ok("the Telegram relay passes on the methods Tabellar uses, to api.telegram.org only, and nothing else", () => {
+    assert.equal(passed1.status, 200);
+    assert.equal(passed1.body.result.username, "tabellar_x_bot");
+    assert.deepEqual(relayed, [`https://api.telegram.org/bot${tok}/getMe {}`]);
+    assert.equal(refusedM.status, 404);
+    assert.equal(badPath.status, 404);
+  });
+
   process.env.VERCEL_TOKEN = "vercel-token";
   const vCode = newCode();
   t.add("plus", t.hash(vCode), null, 3);

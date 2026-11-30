@@ -69,7 +69,7 @@ type Row = Record<string, any>;
 // line in its place, `said` what was answered, `queued` the send it became.
 type Line = { key: string; who: string; text: string; about: string; full?: boolean; hide?: boolean; was?: string; said?: string; undo?: string | null; queued?: string | null };
 type Message = { id: number; title: string; head: string; lines: Line[]; tail: string; show?: boolean };
-type State = { user_id: string; bot: string; token_ref: string; chat: number | null; who: string | null; code: string | null; code_until: string | null; next: number; messages: Message[] };
+type State = { user_id: string; bot: string; token_ref: string; chat: number | null; who: string | null; code: string | null; code_until: string | null; next: number; messages: Message[]; relay: boolean };
 
 const fail = (message: string, status = 400) => Object.assign(new Error(message), { status });
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
@@ -77,6 +77,7 @@ const line1 = (s: unknown) => String(s ?? "").replace(/\s+/g, " ").trim();
 
 async function state(): Promise<State | null> {
   const { data } = await db.from("telegram").select("*").limit(1).maybeSingle();
+  viaPlus = !!data?.relay && !!wire.plus;
   return data as State | null;
 }
 const keep = (s: State, patch: Partial<State>) => db.from("telegram").update(Object.assign(s, patch) && patch).eq("user_id", s.user_id);
@@ -92,9 +93,13 @@ function inTurn<T>(f: () => Promise<T>): Promise<T> {
 
 // ── The wire ────────────────────────────────────────────────────────────────
 
+// Where Telegram's bot service is cut off, the user can have Tabellar+ pass
+// the requests on (plus/server.ts, /tg): it sees them on the way, keeps nothing.
+let viaPlus = false;
+
 async function callWith(token: string, method: string, body: Row = {}, ms = 20_000, stop?: AbortSignal): Promise<any> {
   const timeout = AbortSignal.timeout(ms);
-  const r = await fetch(`${wire.base}/bot${token}/${method}`, {
+  const r = await fetch(`${viaPlus ? `${wire.plus}/tg` : wire.base}/bot${token}/${method}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -129,10 +134,10 @@ function inWords(e: unknown): string {
 // Some networks block Telegram's bot service while the rest of the internet
 // works. Bots need it all the time, not only to be set up; what is waiting
 // goes out once it answers again.
-const BLOCKED = "Telegram is blocked on this network. Turn on a VPN, or use another network; what is waiting goes out then.";
+const BLOCKED = "Telegram is blocked on this network. Go through Tabellar+, turn on a VPN, or use another network; what is waiting goes out then.";
 let blocked = false;
 async function judge(e: unknown): Promise<string> {
-  if (typeof (e as { code?: unknown }).code !== "number") blocked = await fetch(wire.elsewhere, { method: "HEAD", signal: AbortSignal.timeout(8_000) }).then(() => true, () => false);
+  if (typeof (e as { code?: unknown }).code !== "number") blocked = !viaPlus && await fetch(wire.elsewhere, { method: "HEAD", signal: AbortSignal.timeout(8_000) }).then(() => true, () => false);
   return inWords(e);
 }
 
@@ -186,13 +191,29 @@ async function madeYet(userId: string): Promise<void> {
 }
 
 // What Settings shows.
-export async function telegramState(userId: string) {
+type Shown = { bot: string | null; oneTap?: boolean; making?: boolean; reaching?: boolean; who?: string | null; paired?: boolean; code?: string | null; link?: string; error?: string | null; relay?: boolean; relayable?: boolean };
+export async function telegramState(userId: string): Promise<Shown> {
   await madeYet(userId).catch((e) => console.error("[telegram] the new bot:", (e as Error).message));
   const s = await state();
   if (!s || s.user_id !== userId) return { bot: null, oneTap: await oneTap(), making: making?.userId === userId };
   const code = !s.chat && pairing(s) ? s.code : null;
-  if (!s.bot) return { bot: null, reaching: true, error: problem };
-  return { bot: s.bot, who: s.chat ? s.who : null, paired: !!s.chat, code, link: `https://t.me/${s.bot}${code ? `?start=${code}` : ""}`, error: s.chat || code ? (problem ?? refused) : null };
+  // Offered once Telegram is found blocked here, and kept on until turned off.
+  const relay = { relay: s.relay, relayable: !!wire.plus && (s.relay || blocked) };
+  if (!s.bot) return { bot: null, reaching: true, error: problem, ...relay };
+  return { bot: s.bot, who: s.chat ? s.who : null, paired: !!s.chat, code, link: `https://t.me/${s.bot}${code ? `?start=${code}` : ""}`, error: s.chat || code ? (problem ?? refused) : null, ...relay };
+}
+
+// Through Tabellar+ or straight to Telegram. Listening starts again at once.
+export async function setRelay(userId: string, on: boolean): Promise<void> {
+  const s = await state();
+  if (!s || s.user_id !== userId) return;
+  if (on && !wire.plus) throw fail("There is no Tabellar+ here to go through.");
+  await keep(s, { relay: on });
+  viaPlus = on;
+  problem = refused = null;
+  blocked = false;
+  stopListening();
+  listen();
 }
 
 export async function connect(userId: string, pasted: string): Promise<void> {

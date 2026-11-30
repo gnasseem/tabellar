@@ -5,7 +5,7 @@ import { api } from "@/lib/outcomes";
 import { ErrorLine } from "../ModelSetup";
 import { Group, loadingLines, Row } from "./parts";
 
-type State = { bot: string | null; oneTap?: boolean; making?: boolean; reaching?: boolean; who?: string | null; paired?: boolean; code?: string | null; link?: string; error?: string | null };
+type State = { bot: string | null; oneTap?: boolean; making?: boolean; reaching?: boolean; who?: string | null; paired?: boolean; code?: string | null; link?: string; error?: string | null; relay?: boolean; relayable?: boolean };
 
 const POLL_MS = 2000;
 
@@ -185,6 +185,16 @@ export function Telegram() {
           </button>
           <button className="btn btn-plain btn-sm" disabled={busy} onClick={disconnect}>
             Cancel
+          </button>
+        </Row>
+      )}
+      {state?.relayable && (
+        <Row
+          name="Go through Tabellar+"
+          text={state.relay ? "On. Tabellar+ passes the bot's messages on to Telegram and keeps nothing." : "This network blocks Telegram's bot service. Tabellar+ can pass the bot's messages on; it sees them on the way and keeps nothing."}
+        >
+          <button className="btn btn-sm" disabled={busy} onClick={() => run("relay", { on: !state.relay })}>
+            {state.relay ? "Turn off" : "Turn on"}
           </button>
         </Row>
       )}
