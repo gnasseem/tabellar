@@ -12,7 +12,8 @@ import { SkeletonRows, clock, initials, shortWhen } from "../ui";
 
 // The Brief: where the window opens. What needs the user today, each line with
 // its answers (server/answers.ts), so nothing has to be opened to deal with it;
-// who they are waiting on, the same way; and today's calendar beside them.
+// who they are waiting on, the same way; today's calendar; what came that is
+// worth knowing, each in a sentence; and the rest that was sorted, as one line.
 // The day's paragraph sits at the top beside the date. The line the
 // cursor is on shows what its answers stand on: the reply as it would go out,
 // the sentence a meeting came from. Settings, Brief chooses the sections.
@@ -22,7 +23,8 @@ type Answerable = { key: string; who: string; text: string; email_id: string | n
 type Need = Answerable & { kind: "reply" | "forward" | "approve" | "meeting" | "todo" | "question" | "back" | "read" | "proof"; id: string; start?: string; due?: string };
 type Waiting = Answerable & { kind: "wait"; address: string; subject: string; sent_at: string };
 type Line = Need | Waiting;
-type Handled = { email_id: string; who: string; subject: string; what: string; at: string };
+type Handled = { email_id: string; who: string; subject: string; what: string; kind: string; at: string };
+type News = { key: string; email_id: string; who: string; text: string; subject: string; what: string; asks: boolean; at: string };
 type Digest = { id: string; title: string; at: string; items: { email_id: string; who: string; text: string; at: string }[] };
 type Brief = {
   digests: Digest[];
@@ -35,6 +37,8 @@ type Brief = {
   proof: Need | null;
   waiting: Waiting[];
   waitingMore: number;
+  news: News[];
+  newsMore: number;
   handled: Handled[];
 };
 type CalEvent = { id: string; title: string; start: string; end: string; allDay: boolean; attendees: string[]; people?: string[]; htmlLink: string | null };
@@ -135,6 +139,7 @@ export default function BriefingView() {
   const [events, setEvents] = useState<CalEvent[] | null>(null);
   const [calError, setCalError] = useState(false);
   const [shownDigest, setShownDigest] = useState<string | null>(null);
+  const [sortedOpen, setSortedOpen] = useState(false);
   // Every line, past the Brief's length.
   const [all, setAll] = useState(false);
   const [cursorKey, setCursorKey] = useState<string | null>(null);
@@ -352,6 +357,8 @@ export default function BriefingView() {
   const count = needs.length + (brief?.more ?? 0);
   const owed = waiting.length + (show("waiting") ? (brief?.waitingMore ?? 0) : 0);
   const handled = show("handled") ? (brief?.handled ?? []) : [];
+  const news = show("handled") ? (brief?.news ?? []) : [];
+  const newsCount = news.length + (show("handled") ? (brief?.newsMore ?? 0) : 0);
   // Where things stand, from the lines below, when there is no paragraph.
   const stands = [
     show("needs") && (count ? `${count.toLocaleString()} ${count === 1 ? "thing needs" : "things need"} you today.` : "Nothing needs you today."),
@@ -364,12 +371,27 @@ export default function BriefingView() {
     show("needs") && { n: count, label: count === 1 ? "needs you" : "need you", need: count > 0, to: "brief-needs" },
     show("waiting") && { n: owed, label: owed === 1 ? "owes you" : "owe you", need: false, to: "brief-waiting" },
     show("calendar") && events && { n: events.length, label: events.length === 1 ? "event today" : "events today", need: false, to: "brief-day" },
-    handled.length > 0 && { n: handled.length, label: "handled for you", need: false, to: "brief-handled" },
+    newsCount > 0 && { n: newsCount, label: "worth knowing", need: false, to: "brief-news" },
   ].filter((f) => f && f.n > 0) as { n: number; label: string; need: boolean; to: string }[];
   const calendar = show("calendar") && (calError || !!events?.length);
-  const HANDLED = 4;
   // One row per sender: four printer notices are one line.
   const bySender = [...handled.reduce((m, h) => m.set(h.who, [...(m.get(h.who) ?? []), h]), new Map<string, Handled[]>()).values()];
+  // What was sorted, in a few words: "9 updates, 4 newsletters and offers".
+  const KINDS: [string, string, string][] = [
+    ["updates", "update", "updates"],
+    ["promotions", "newsletter or offer", "newsletters and offers"],
+    ["calendar", "invitation", "invitations"],
+  ];
+  const sorted = [
+    ...KINDS.map(([kind, one, many]) => {
+      const n = handled.filter((h) => h.kind === kind).length;
+      return n ? `${n.toLocaleString()} ${n === 1 ? one : many}` : "";
+    }),
+    (() => {
+      const n = handled.filter((h) => !KINDS.some(([kind]) => kind === h.kind)).length;
+      return n ? `${n.toLocaleString()} other` : "";
+    })(),
+  ].filter(Boolean).join(", ");
 
   return (
     <>
@@ -470,7 +492,7 @@ export default function BriefingView() {
                       </span>
                       <span>
                         <span className="block font-medium text-ink">You are clear</span>
-                        <span className="block text-[13px] text-ink3">New mail that needs you shows up here{handled.length ? ", and the rest is handled below" : ""}.</span>
+                        <span className="block text-[13px] text-ink3">Nothing to answer, approve or confirm. New mail that needs you shows up here.</span>
                       </span>
                     </div>
                   ) : (
@@ -530,21 +552,44 @@ export default function BriefingView() {
                 </div>
               ))}
 
-              {handled.length > 0 && (
+              {news.length > 0 && (
                 <>
-                  {section(
-                    "brief-handled",
-                    "Handled for you",
-                    handled.length,
-                    <button className="link" onClick={() => setView("history")}>
+                  {section("brief-news", "Worth knowing", newsCount)}
+                  <div className="grid grid-cols-1 gap-0.5">
+                    {news.map((n) => (
+                      <button key={n.key} className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 rounded-[12px] px-3.5 py-2.5 text-left transition-colors duration-150 hover:bg-hover" onClick={() => setReading(n.email_id)} title={n.subject}>
+                        <span className="flex min-w-0 items-baseline gap-2">
+                          {n.asks && <span aria-hidden className="h-[7px] w-[7px] flex-none translate-y-[-1px] self-center rounded-full bg-wax" />}
+                          <span className="truncate text-[13.5px] font-medium text-ink">{n.who}</span>
+                          {n.what && <span className="flex-none text-xs text-ink3">{n.what}</span>}
+                        </span>
+                        <time className="text-xs tabular-nums text-ink3">{shortWhen(n.at)}</time>
+                        <span className="col-span-2 text-[13.5px] leading-snug text-ink2">{n.text}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {brief.newsMore > 0 && more(`${brief.newsMore.toLocaleString()} more`, () => setAll(true))}
+                </>
+              )}
+
+              {handled.length > 0 && (
+                <div id="brief-handled" className={`${news.length ? "mt-6" : "mt-10"} overflow-hidden rounded-[12px] border border-line-soft`}>
+                  <div className="flex min-h-[44px] items-center gap-3 px-3.5 py-2">
+                    <span className="min-w-0 flex-1 text-[13px] text-ink3">
+                      <span className="text-ink2">Sorted without you:</span> {sorted}
+                    </span>
+                    <button className="link flex-none" aria-expanded={sortedOpen} onClick={() => setSortedOpen(!sortedOpen)}>
+                      {sortedOpen ? "Hide" : "Show"}
+                    </button>
+                    <button className="link flex-none" onClick={() => setView("history")}>
                       See all
-                    </button>,
-                  )}
-                  <div className="overflow-hidden rounded-[12px] border border-line-soft">
-                    {bySender.slice(0, HANDLED).map((hs, i) => {
+                    </button>
+                  </div>
+                  {sortedOpen &&
+                    bySender.map((hs) => {
                       const h = hs[0];
                       return (
-                        <button key={h.who} className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline sm:grid-cols-[minmax(0,170px)_minmax(0,1fr)_auto] gap-x-3 px-3.5 py-2.5 text-left transition-colors duration-150 hover:bg-hover ${i ? "border-t border-line-soft" : ""}`} onClick={() => (hs.length > 1 ? setView("history") : setReading(h.email_id))} title={h.subject}>
+                        <button key={h.who} className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 border-t border-line-soft px-3.5 py-2.5 text-left transition-colors duration-150 hover:bg-hover sm:grid-cols-[minmax(0,170px)_minmax(0,1fr)_auto]" onClick={() => (hs.length > 1 ? setView("history") : setReading(h.email_id))} title={h.subject}>
                           <span className="flex min-w-0 items-baseline gap-1.5">
                             <span className="truncate text-[13px] font-medium text-ink">{h.who}</span>
                             {hs.length > 1 && <span className="flex-none text-[12px] tabular-nums text-ink3">{hs.length}</span>}
@@ -554,13 +599,7 @@ export default function BriefingView() {
                         </button>
                       );
                     })}
-                    {bySender.length > HANDLED && (
-                      <button className="w-full border-t border-line-soft px-3.5 py-2 text-left text-[12.5px] text-ink3 transition-colors duration-150 hover:bg-hover" onClick={() => setView("history")}>
-                        {bySender.slice(HANDLED).reduce((n, hs) => n + hs.length, 0).toLocaleString()} more, sorted and filed without you
-                      </button>
-                    )}
-                  </div>
-                </>
+                </div>
               )}
             </>
           )}

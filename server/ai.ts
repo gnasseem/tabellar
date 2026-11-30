@@ -843,7 +843,7 @@ export async function factsFromSent(sample: string): Promise<{ role: string; wor
 // The Brief's opening paragraph, from its own lines.
 export async function briefParagraph(lines: string, tone: string): Promise<string> {
   const raw = await llm(
-    `Write the opening of someone's daily mail brief from the lines below, to them, as "you". Two or three sentences, under 60 words, plain text. Lead with what needs them most and name the people. Only what the lines say: no greeting, no advice, no names, numbers or times of your own. ${tone}`,
+    `Write the opening of someone's daily mail brief from the lines below, to them, as "you". Two or three sentences, under 60 words, plain text. Lead with what needs them most and name the people; when nothing needs them, say so in a few words, then give the news that matters most. Keep straight who is waiting on whom. Name people and companies as the lines do, never by an email address. Only what the lines say: no greeting, no advice, no names, numbers or times of your own. ${tone}`,
     lines,
     0.3,
     400,
@@ -2313,7 +2313,8 @@ export async function chatWithAssistant(
         toolResult = [
           lines.length ? `Needs the user (${lines.length}):\n${lines.join("\n")}` : "Nothing needs the user right now.",
           waiting.length ? `The user waits on:\n${waiting.join("\n")}` : "",
-          b.handled.length ? `Handled without the user since yesterday: ${b.handled.length}.` : "",
+          b.news.length ? `Came in since yesterday, worth knowing:\n${b.news.map((n) => `- ${n.who}${n.asks ? " (asks the user, not answered)" : ""}: ${n.text}`).join("\n")}` : "",
+          b.handled.length ? `Sorted without the user since yesterday: ${b.handled.length}.` : "",
         ].filter(Boolean).join("\n\n");
       } else if (tc.function?.name === "remember" && userId) {
         // Only what the user said: most of its words are in their messages.

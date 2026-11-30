@@ -345,7 +345,8 @@ async function briefMessage(userId: string, b: Brief, me: Row | null): Promise<O
   const tail: string[] = [];
   for (const d of b.digests) tail.push([clip(line1(d.title), 120), ...d.items.slice(0, 5).map((x) => `${x.who}: ${clip(line1(x.text), 100)}`), ...(d.items.length > 5 ? [`${d.items.length - 5} more`] : [])].join("\n"));
   if (b.more && has("needs")) tail.push(`${b.more} more in Tabellar`);
-  if (has("handled") && b.handled.length) tail.push(`${b.handled.length} handled without you since yesterday`);
+  if (has("handled") && b.news.length) tail.push(["Worth knowing", ...b.news.map((n) => `${n.who}: ${clip(line1(n.text), 110)}`), ...(b.newsMore ? [`${b.newsMore} more`] : [])].join("\n"));
+  if (has("handled") && b.handled.length) tail.push(`${b.handled.length} more sorted without you since yesterday`);
   return { title: count ? `${count} ${count === 1 ? "thing needs" : "things need"} you` : "Nothing needs you", head: head.join("\n\n"), lines, tail: tail.join("\n\n") };
 }
 

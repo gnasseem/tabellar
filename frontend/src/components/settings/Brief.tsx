@@ -11,6 +11,7 @@ const SECTIONS = [
   { id: "needs", label: "Needs you today" },
   { id: "waiting", label: "Waiting on others" },
   { id: "calendar", label: "Today's calendar" },
+  { id: "handled", label: "What came in" },
 ];
 
 export default function Brief() {

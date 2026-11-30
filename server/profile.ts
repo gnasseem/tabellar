@@ -80,6 +80,31 @@ export function displayName(sender: string | null | undefined, address: string):
   return name && !name.includes("@") ? name : address;
 }
 
+// Names for bare addresses: the user's contacts, then the name senders gave
+// themselves, then for a company's role address ("careers@sezzle.com") the
+// company. An address with none of these stays itself.
+const ROLE_ADDRESS = /^(no-?reply|do-?not-?reply|noreply|notifications?|careers|jobs|recruit(ing|ment)?|talent|hiring|hello|hi|info|team|support|news|updates|mail|contact|admin)$/;
+export async function namesOf(userId: string, addresses: string[]): Promise<Map<string, string>> {
+  const want = [...new Set(addresses.map(lc).filter((a) => a.includes("@")))];
+  const out = new Map<string, string>();
+  for (let i = 0; i < want.length; i += 300) {
+    const part = want.slice(i, i + 300);
+    const [{ data: people }, { data: senders }] = await Promise.all([
+      db.from("contacts").select("email, name").eq("user_id", userId).in("email", part),
+      db.from("senders").select("address, name").eq("user_id", userId).in("address", part),
+    ]);
+    for (const s of (senders ?? []) as { address: string; name: string | null }[]) if (s.name?.trim() && !s.name.includes("@")) out.set(lc(s.address), s.name.trim());
+    for (const c of (people ?? []) as { email: string; name: string | null }[]) if (c.name?.trim() && !c.name.includes("@")) out.set(lc(c.email), c.name.trim());
+  }
+  for (const a of want) {
+    if (out.has(a)) continue;
+    const [local, domain = ""] = a.split("@");
+    const company = domain.split(".").slice(-2, -1)[0] ?? "";
+    if (ROLE_ADDRESS.test(local) && company.length > 1) out.set(a, company[0].toUpperCase() + company.slice(1));
+  }
+  return out;
+}
+
 // Does the text mention the topic? Every word of it, as a word ("AI" is not
 // in "email"), a plural counting as the singular.
 export function mentions(text: string, topic: string): boolean {

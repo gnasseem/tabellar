@@ -56,7 +56,7 @@ import { approve, confirmMeeting, dismiss, undo, engineSettings, setMailState } 
 import { answer as answerLine, undoAnswer } from "./answers.ts";
 import { freeOn, type Hours } from "./scheduling.ts";
 import { wallIn } from "./rules.ts";
-import { answer, applyPref, feedback, profileContext, reopen, setPref, type Feedback } from "./profile.ts";
+import { answer, applyPref, feedback, namesOf, profileContext, reopen, setPref, type Feedback } from "./profile.ts";
 import * as automations from "./automations.ts";
 import * as telegram from "./telegram.ts";
 import { autostartInstalled, installAutostart, removeAutostart } from "./autostart.ts";
@@ -641,7 +641,9 @@ export async function handleApi(req: Request, path: string): Promise<Response> {
         console.error("[calendar/events]", (e as Error).message);
         return json({ error: "Calendar API failed", events: [] }, 200, corsHeaders);
       }
-      return json({ events }, 200, corsHeaders);
+      // An attendee the calendar knows only by address, by the name the user knows them by.
+      const names = await namesOf(userId, events.flatMap((e) => e.attendees));
+      return json({ events: events.map((e) => ({ ...e, attendees: e.attendees.map((a) => names.get(a.toLowerCase()) ?? a) })) }, 200, corsHeaders);
     }
 
     // The last thread with a meeting's people and what is open with them (prep.ts).
