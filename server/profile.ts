@@ -20,6 +20,7 @@ import { mail } from "./providers.ts";
 import type { Account } from "./accounts.ts";
 import { addressesIn } from "./senders.ts";
 import { answered, unanswer, type AutomationAnswer } from "./automations.ts";
+import { kindsOf, personaLines, personaOf } from "./persona.ts";
 
 export const KINDS = ["fact", "rule", "writing", "sender", "domain", "topic"] as const;
 export const VALUES = ["vip", "normal", "quiet", "ignore", "never_todo", "never_meeting", "never_draft", "never_followup", "not_newsletter"] as const;
@@ -64,7 +65,7 @@ export const MOVED_ON = "The conversation went on";
 export const BY_PLAN = "Done by a plan";
 
 const MAX_OPEN = 3;
-const CONTEXT_CHARS = 1600; // about 400 tokens
+const CONTEXT_CHARS = 2200; // about 550 tokens
 
 export type Pref = { id: string; kind: string; subject: string; value: string; source: string; evidence: string | null };
 // An answer with neither, unless it is final, only puts the question off.
@@ -224,10 +225,11 @@ export async function profileContext(
   userId: string,
   email?: { sender_email?: string | null; subject?: string | null; text?: string | null },
 ): Promise<string> {
-  const [{ data: me }, rows, { data: accounts }] = await Promise.all([
+  const [{ data: me }, rows, { data: accounts }, persona] = await Promise.all([
     db.from("profiles").select("display_name, email").eq("id", userId).maybeSingle(),
     allPrefs(userId),
     db.from("accounts").select("address, send_as").eq("user_id", userId),
+    personaOf(userId),
   ]);
   // Every address the user writes from: their accounts and their aliases.
   const mine = [...new Set([me?.email, ...(accounts ?? []).flatMap((a) => [a.address, ...((a.send_as as { address: string }[] | null) ?? []).map((x) => x.address)])].map(lc).filter(Boolean))];
@@ -246,9 +248,12 @@ export async function profileContext(
       about.push(`${what}: ${DESCRIBE[r.value] ?? r.value}.`);
     }
   }
+  // How the user treats this kind of sender and topic, from the start questions.
+  if (persona && email?.sender_email) about.unshift(...personaLines(persona, await kindsOf(userId, email, null)).slice(-1));
   const lines: string[] = [];
   const who = [me?.display_name, mine.length ? mine.map((a) => `<${a}>`).join(", ") : ""].filter(Boolean).join(" ");
   if (who) lines.push(`The user is ${who}.`);
+  lines.push(...personaLines(persona));
   for (const f of rows.filter((r) => r.kind === "fact")) lines.push(`- ${f.value}`);
   const rules = rows.filter((r) => r.kind === "rule");
   if (rules.length) lines.push(`Rules from the user: ${rules.map((r) => r.value).join("; ")}.`);
@@ -470,17 +475,19 @@ export async function ask(userId: string, q: { text: string; detail?: string; ab
 }
 
 // The question Tabellar asks before making a todo or draft from someone the
-// user does not know.
-export function senderQuestion(sender: string | null, address: string, detail: string, emailId: string): Parameters<typeof ask>[1] {
+// user does not know. The window and Telegram show it with what the email
+// says, so it can be answered without opening it.
+export function senderQuestion(sender: string | null, address: string, detail: string, emailId: string, { reply = true } = {}): Parameters<typeof ask>[1] {
   const a = lc(address);
+  const name = displayName(sender, a);
   return {
-    text: `Do you deal with ${displayName(sender, a)}?`,
+    text: `Is ${name === a ? a : `${name} (${a})`} someone you deal with?`,
     detail,
     about: a,
     emailId,
     options: [
-      { label: "Yes", pref: { kind: "sender", subject: a, value: "normal" } },
-      { label: "No, ignore them", pref: { kind: "sender", subject: a, value: "quiet" } },
+      { label: reply ? "Yes, draft a reply" : "Yes, I deal with them", pref: { kind: "sender", subject: a, value: "normal" } },
+      { label: "No, keep them quiet", pref: { kind: "sender", subject: a, value: "quiet" } },
       { label: "Not now" },
     ],
   };

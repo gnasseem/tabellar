@@ -18,7 +18,7 @@
 import { createServer, request, type IncomingMessage } from "node:http";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { checkoutPage, page, startPage } from "./pages.ts";
+import { adminPage, checkoutPage, page, startPage } from "./pages.ts";
 
 const env = (k: string, fallback = "") => process.env[k] || fallback;
 const DAY = 86_400_000;
@@ -71,11 +71,11 @@ const refused = (status: number, message: string) => Object.assign(new Error(mes
 // What a code given away allows: its own monthly limit, so it costs at most
 // that, and, with months, an end, after which it stops like a cancelled subscription.
 function terms(plan: string, dollars?: string, months?: string): { plan: Plan; limit: number; months: number | null } {
-  if (plan !== "plus" && plan !== "plusplus") throw new Error("The plan is plus or plusplus.");
+  if (plan !== "plus" && plan !== "plusplus") throw refused(400, "The plan is plus or plusplus.");
   const limit = dollars === undefined ? LIMIT_USD : Number(dollars);
-  if (!(limit >= (keysAt() === "vercel" ? 1 : 0) && limit <= 50)) throw new Error(`The monthly limit is in dollars, ${keysAt() === "vercel" ? 1 : 0} to 50.`);
+  if (!(limit >= (keysAt() === "vercel" ? 1 : 0) && limit <= 50)) throw refused(400, `The monthly limit is in dollars, ${keysAt() === "vercel" ? 1 : 0} to 50.`);
   const count = months === undefined ? null : Number(months);
-  if (count !== null && !(Number.isInteger(count) && count > 0)) throw new Error("Months is a whole number above 0.");
+  if (count !== null && !(Number.isInteger(count) && count > 0)) throw refused(400, "Months is a whole number above 0.");
   return { plan, limit, months: count };
 }
 
@@ -98,7 +98,7 @@ const giftForm = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, "");
 function gift(plan: string, howMany: string, dollars?: string, months?: string): string[] {
   const t = terms(plan, dollars, months);
   const count = Number(howMany || "1");
-  if (!(Number.isInteger(count) && count > 0 && count <= 100)) throw new Error("How many is a whole number, 1 to 100.");
+  if (!(Number.isInteger(count) && count > 0 && count <= 100)) throw refused(400, "How many is a whole number, 1 to 100.");
   return Array.from({ length: count }, () => {
     const letters = [...randomBytes(12)].map((b) => GIFT_LETTERS[b & 31]).join("");
     db.prepare("INSERT INTO gifts (code_hash, plan, uses_left, limit_usd, months, created_at) VALUES (?, ?, 1, ?, ?, ?)")
@@ -427,6 +427,45 @@ async function relay(req: IncomingMessage, token: string, method: string): Promi
   return { status: r.status, body: await r.text() };
 }
 
+// ── The dashboard ───────────────────────────────────────────────────────────
+
+// One secret opens it, made from MASTER; `admin` prints the link that holds it.
+const adminSecret = () => derive("admin", "dashboard");
+function isAdmin(req: IncomingMessage): boolean {
+  const got = String(req.headers.authorization ?? "").replace(/^Bearer /, "");
+  const want = adminSecret();
+  return got.length === want.length && timingSafeEqual(Buffer.from(got), Buffer.from(want));
+}
+
+function overview() {
+  const unused = db.prepare("SELECT * FROM gifts WHERE uses_left > 0 ORDER BY created_at DESC").all() as Gift[];
+  return {
+    keys: env("VERCEL_TOKEN") ? "Vercel" : env("OPENROUTER_MANAGEMENT_KEY") ? "OpenRouter" : null,
+    servers: { used: many("plan = 'plusplus'").length, max: MAX_SERVERS },
+    people: many("1 = 1 ORDER BY created_at DESC").map((p) => ({
+      id: p.id, plan: p.plan, status: p.status, limit: p.limit_usd, until: p.free_until, ends_at: p.ends_at, paid: !!p.subscription,
+      server: p.app ? `https://${hostOf(p)}` : null, seen_at: p.seen_at, error: p.error, created_at: p.created_at,
+    })),
+    codes: unused.map((g) => ({ id: g.code_hash.slice(0, 10), plan: g.plan, limit: g.limit_usd, months: g.months, created_at: g.created_at })),
+  };
+}
+
+async function adminCall(what: string, b: Record<string, unknown>): Promise<unknown> {
+  const text = (v: unknown) => (v === undefined || v === null || v === "" ? undefined : String(v));
+  if (what === "overview") return overview();
+  if (what === "codes") {
+    return gift(String(b.plan ?? ""), text(b.count) ?? "1", text(b.dollars), text(b.months)).map((code) => ({ code, link: `${env("PUBLIC_URL")}/#${code}` }));
+  }
+  if (what === "end") {
+    const id = String(b.id ?? "");
+    const p = one("id = ?", id);
+    if (p) return void (await end(p));
+    if (/^[0-9a-f]{10}$/.test(id) && db.prepare("UPDATE gifts SET uses_left = 0 WHERE substr(code_hash, 1, 10) = ?").run(id).changes) return;
+    throw refused(404, "No such person or code.");
+  }
+  throw refused(404, "Not found");
+}
+
 // ── The service ─────────────────────────────────────────────────────────────
 
 const full =() => many("plan = 'plusplus'").length >= MAX_SERVERS;
@@ -512,13 +551,22 @@ const server = createServer(async (req, res) => {
       const pick = url.pathname === "/" ? undefined : (url.pathname.slice(1) as Plan);
       return send(200, checkoutPage({ pick, full: full(), token: env("PADDLE_CLIENT_TOKEN"), sandbox: env("PADDLE_SANDBOX") === "1", plus: env("PADDLE_PRICE_PLUS"), plusplus: env("PADDLE_PRICE_PLUSPLUS") }));
     }
+    if (req.method === "POST" && url.pathname.startsWith("/api/admin/")) {
+      if (!isAdmin(req)) return json(401, { error: "Open the dashboard from its link." });
+      const b = JSON.parse((await bodyOf(req, 4096)).toString("utf8") || "{}");
+      return json(200, (await adminCall(url.pathname.slice("/api/admin/".length), b)) ?? { ok: true });
+    }
+    if (url.pathname === "/admin") {
+      const nonce = randomBytes(16).toString("base64");
+      return send(200, adminPage(nonce), undefined, { "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'` });
+    }
     if (url.pathname === "/start") {
       const nonce = randomBytes(16).toString("base64");
       return send(200, startPage(nonce), undefined, { "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'` });
     }
     return send(404, page("Not found", "<h1>Not found</h1>"));
   } catch (e) {
-    const status = [400, 402, 404, 413].includes((e as { status?: number }).status ?? 0) ? (e as { status: number }).status : 500;
+    const status = [400, 401, 402, 404, 413].includes((e as { status?: number }).status ?? 0) ? (e as { status: number }).status : 500;
     const shown = (e as { shown?: boolean }).shown || status === 402;
     // A relayed path holds a bot's token: never written down.
     console.error(`[plus] ${req.method} ${url.pathname.replace(/^\/tg\/.*/, "/tg/...")}:`, (e as Error).message);
@@ -548,10 +596,12 @@ if (command === "invite") {
   if (g) db.prepare("UPDATE gifts SET uses_left = 0 WHERE code_hash = ?").run(g.code_hash);
   else if (p) await end(p);
   else throw new Error("No such id or gift.");
+} else if (command === "admin") {
+  console.log(`${env("PUBLIC_URL")}/admin#${adminSecret()}`);
 } else if (command === "update") {
   await updateServers(argument ?? env("IMAGE"));
 } else if (command === "check") {
-  await (await import("./check.ts")).check({ relayWire, add, byCode, gift, invite, derive, end, expected, hash, hostOf, makeServer, modelKey, one, paid, resume, server, signed, sweep, updateServers, wire });
+  await (await import("./check.ts")).check({ relayWire, adminSecret, add, byCode, gift, invite, derive, end, expected, hash, hostOf, makeServer, modelKey, one, paid, resume, server, signed, sweep, updateServers, wire });
 } else {
   if (env("MASTER").length < 32) throw new Error("MASTER has to be set, at least 32 characters.");
   server.listen(Number(env("PORT", "8080")), () => console.log("Tabellar+ is running."));

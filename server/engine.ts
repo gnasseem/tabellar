@@ -43,6 +43,7 @@ import { firstReadState, refreshWork, relearnStyle, startFirstRead } from "./fir
 import { listAccounts, refreshStaleSendAs, replyFrom, type Account } from "./accounts.ts";
 import { syncDrafts, threadDrafts, withdrawAnswered } from "./drafts.ts";
 import { ownWords, recipients } from "./writing.ts";
+import { handling, kindsOf, personaOf } from "./persona.ts";
 import { choicesOf, type Choice } from "./choices.ts";
 import { afterSent, put, settledBefore, settles, slotsFor, withAnswers } from "./scheduling.ts";
 import { gmailLabelOf, userLabels } from "./labels.ts";
@@ -166,6 +167,9 @@ export const planNew = serial(async (userId: string): Promise<void> => {
   const accountOf = (accountId: string | null | undefined) => accounts.get(accountId ?? "") ?? null;
   const calendar = calendarAccount([...accounts.values()]);
   const pass = await startPass(userId, ["mail"]);
+  // How the user said to handle each kind of sender and topic.
+  const persona = await personaOf(userId);
+  const recipientOf = await recipients(userId);
 
   const sorted = [...rows].sort((a, b) =>
     String((a.emails as EmailRow).received_at).localeCompare(String((b.emails as EmailRow).received_at)),
@@ -220,7 +224,11 @@ export const planNew = serial(async (userId: string): Promise<void> => {
     // What the user said about this sender and these topics.
     const sender = (email.sender_email ?? "").trim().toLowerCase();
     const prefs = await prefsFor(userId, sender, `${email.subject ?? ""} ${row.summary ?? ""}`);
-    const stopped = (t: Thing) => told.gone || !!stops(prefs, t);
+    // What the user said about this kind of sender and topic, unless they
+    // said something about this sender itself.
+    const way = covers(prefs) ? null : handling(persona, await kindsOf(userId, email, row.summary as string | null, category === "promotions", recipientOf));
+    const byWay: Partial<Record<string, Thing[]>> = { quiet: ["todo", "meeting", "draft", "followup", "notify"], tell: ["draft"] };
+    const stopped = (t: Thing) => told.gone || !!stops(prefs, t) || !!(way && byWay[way]?.includes(t));
 
     // Label. A planted-instruction email gets the Suspicious label and nothing else.
     const label = suspicious ? SUSPICIOUS_LABEL : LABELS[category];
@@ -255,12 +263,12 @@ export const planNew = serial(async (userId: string): Promise<void> => {
     // no-reply address is never known from opened mail alone: a platform
     // writing for someone is not that someone.
     let asked = false;
-    if ((wantsDraft || wantsTodo) && sender && !covers(prefs)) {
+    if ((wantsDraft || wantsTodo) && sender && !covers(prefs) && way !== "draft" && !(way === "tell" && !wantsDraft)) {
       const kind = wantsDraft ? "draft" : "todo";
       const would = decide({ kind, ...settings, source: "engine", suspicious, todayCount: today[kind] ?? 0, cycleCount }).verdict !== "refuse";
-      if (would && (NO_REPLY.test(sender) || !(await knowsSender(userId, sender, { exceptEmailId: email.id, account: accountOf(email.account_id) })))) {
-        const plan = [wantsDraft && `draft a reply to "${email.subject ?? ""}"`, wantsTodo && `add the todo "${todo!.label}"`].filter(Boolean).join(" and ");
-        await ask(userId, senderQuestion(email.sender, sender, `Tabellar would ${plan}.`, email.id));
+      if (would && (way === "ask" || NO_REPLY.test(sender) || !(await knowsSender(userId, sender, { exceptEmailId: email.id, account: accountOf(email.account_id) })))) {
+        const plan = [wantsDraft && "draft a reply", wantsTodo && `add the todo "${todo!.label}"`].filter(Boolean).join(" and ");
+        await ask(userId, senderQuestion(email.sender, sender, `If yes, Tabellar will ${plan} now, and treat their mail like that of anyone you deal with.`, email.id, { reply: wantsDraft }));
         asked = true;
       }
     }

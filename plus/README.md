@@ -41,6 +41,14 @@ docker save tabellar-hosted | gzip | ssh root@<the Droplet's address> 'gunzip | 
 
 Backups are the Droplet's (weekly, each kept 4 weeks). Microsoft's app needs `PUBLIC_URL/oauth/microsoft` as a redirect URI. Tabellar offers Tabellar+ from the service at `PLUS_URL` in `server/config.ts` (this one, unless `TABELLAR_PLUS_URL` says otherwise), and its one-tap Telegram bot only once `TELEGRAM_MANAGER` is set.
 
+## Updating
+
+`sh plus/update.sh install` (once, as root) sets a timer that brings the machine to GitHub's `main` every 10 minutes: the service rebuilt, and the Tabellar++ servers made anew on the new image only when it changed. `sh plus/update.sh now` does it at once. A push is all an update takes.
+
+## The dashboard
+
+`docker compose exec plus node plus/server.ts admin` prints its link, `PUBLIC_URL/admin#<secret>`; open it once and the browser keeps the secret. There: make codes for friends (plan, dollars a month, months, how many), see who has one and when they were last seen, end a person or a code not used yet. The secret is made from `MASTER`.
+
 ## Commands
 
 In `plus/`, `docker compose exec plus node plus/server.ts` and:
@@ -48,7 +56,7 @@ In `plus/`, `docker compose exec plus node plus/server.ts` and:
 - `invite plus` or `invite plusplus`: a code without a payment, printed as a link. A free code can have its own monthly model limit in dollars and an end in months: `invite plus 1 6` costs at most $1 a month and stops after six months. A Tabellar+ code costs only its model use, about $0.50 a month for 160 emails a week on the Gemma models; a Tabellar++ code also takes a sixth of the machine.
 - `gift plus <how many>` or `gift plusplus <how many>`, with the same dollars and months: short codes (`XXXX-XXXX-XXXX`), one per friend, each good once, printed with a link to the front page that fills it in. Whoever enters one, on the front page or (for Tabellar+) in Tabellar's own code field, gets a code of their own as if invited. `gift plus 5 1 6`: five codes, $1 a month each, six months.
 - `list`, `end <id>`, `end <gift>` (a gift not used yet stops working).
-- `update tabellar-hosted`, after `git pull` and the `docker build` above: every server on the new image, keeping its data.
+- `update tabellar-hosted`: every server on the new image, keeping its data (`update.sh` does this).
 
 ```bash
 PLUS_DB=:memory: MASTER=0123456789012345678901234567890123 PUBLIC_URL=https://plus.example node plus/server.ts check

@@ -64,15 +64,31 @@ export async function warmAsk(userId: string, timezone: string): Promise<void> {
 export type AskAction = { type: string; data: Record<string, unknown> };
 type Said = { message: string; history?: { role: "user" | "assistant"; content: string }[]; timezone?: string; conversation_id?: unknown };
 
-export async function askTabellar(userId: string, { message, history = [], timezone = "UTC", conversation_id }: Said): Promise<{ reply: string; actions: AskAction[] }> {
-  // The answer kept in its conversation here, so it lands even if the window was closed.
-  const keep = async (reply: string, actions: unknown[]) => {
-    if (typeof conversation_id !== "string") return;
-    const { data: conv } = await db.from("conversations").select("messages").eq("id", conversation_id).eq("user_id", userId).maybeSingle();
-    if (!conv) return;
-    const messages = [...((conv.messages as unknown[]) ?? []), { role: "assistant", content: reply, actions }];
-    await db.from("conversations").update({ messages, updated_at: new Date().toISOString() }).eq("id", conversation_id);
-  };
+// An answer kept in its conversation here, so it lands even if the window was
+// closed or showed something else meanwhile. A question the user stopped gets
+// no answer after its "Stopped".
+async function keepAnswer(userId: string, conversationId: unknown, answer: Record<string, unknown>): Promise<void> {
+  if (typeof conversationId !== "string") return;
+  const { data: conv } = await db.from("conversations").select("messages").eq("id", conversationId).eq("user_id", userId).maybeSingle();
+  if (!conv) return;
+  const had = ((conv.messages as Record<string, unknown>[]) ?? []);
+  if (had.at(-1)?.stopped) return;
+  await db.from("conversations").update({ messages: [...had, { role: "assistant", ...answer }], updated_at: new Date().toISOString() }).eq("id", conversationId);
+}
+
+// A question that fails says so in its conversation too, so it never just
+// goes without an answer.
+export async function askTabellar(userId: string, said: Said): Promise<{ reply: string; actions: AskAction[] }> {
+  try {
+    return await answerAsk(userId, said);
+  } catch (e) {
+    await keepAnswer(userId, said.conversation_id, { error: true, content: (e as Error).message || "Something went wrong." }).catch(() => {});
+    throw e;
+  }
+}
+
+async function answerAsk(userId: string, { message, history = [], timezone = "UTC", conversation_id }: Said): Promise<{ reply: string; actions: AskAction[] }> {
+  const keep = (reply: string, actions: unknown[]) => keepAnswer(userId, conversation_id, { content: reply, actions });
 
   // The plan a cleanup request shows: the one already going, or a new one.
   const cleanupPlan = async (): Promise<string> => {

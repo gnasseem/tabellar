@@ -22,7 +22,8 @@ type TableName =
   | "questions"
   | "follow_up_reminders"
   | "preferences"
-  | "automations";
+  | "automations"
+  | "conversations";
 
 
 export type LiveChangeCounters = Record<TableName, number>;
@@ -44,6 +45,7 @@ export function useLiveUpdates(userId: string) {
     follow_up_reminders: 0,
     preferences: 0,
     automations: 0,
+    conversations: 0,
   });
 
   const pending = useRef(new Set<TableName>());
@@ -125,8 +127,9 @@ export function useLiveUpdates(userId: string) {
         },
         () => bumpTable("email_processed"),
       );
-      // Rows the background engine writes while the window is open.
-      for (const table of ["action_log", "draft_emails", "todos", "meetings", "questions", "follow_up_reminders", "preferences", "automations"] as const) {
+      // Rows the background engine writes while the window is open (an Ask
+      // answer is written by the server too, even when no window waits on it).
+      for (const table of ["action_log", "draft_emails", "todos", "meetings", "questions", "follow_up_reminders", "preferences", "automations", "conversations"] as const) {
         channel.on(
           "postgres_changes",
           { event: "*", schema: "public", table, filter: `user_id=eq.${userId}` },

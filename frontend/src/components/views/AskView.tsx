@@ -7,12 +7,14 @@ import { Empty, SkeletonRows, ViewBar, dayLabel } from "../ui";
 
 // Ask: questions about the mail, and things done on request (a todo, a
 // draft, a meeting, a cleanup plan for the whole inbox). Past conversations
-// sit on the left; the open one reads down the middle at reading width. A
-// conversation is saved after every message, so an answer that arrives while
-// the user is on another page is there when they come back.
+// sit on the left; the open one reads down the middle at reading width. The
+// question is saved before it is answered and the server keeps the answer (or
+// why there is none) in the conversation, so leaving Ask, or reloading, and
+// coming back shows the question, that it is still being answered, and then
+// the answer.
 
 type Action = { type: string; data: Record<string, unknown> };
-type Message = { role: "user" | "assistant"; content: string; actions?: Action[]; error?: boolean };
+type Message = { role: "user" | "assistant"; content: string; actions?: Action[]; error?: boolean; stopped?: boolean };
 type Conversation = { id: string; title: string; updated_at: string };
 
 // Long conversations lose the start: only the last ten messages go to the model.
@@ -20,14 +22,20 @@ const HISTORY = 10;
 const LONG = 16;
 const STARTERS = ["What needs a reply from me today?", "Clean up my inbox", "Who have I not answered in a while?"];
 
-// Answers on their way, by conversation, so a conversation reopened before
-// its answer arrived says it is still working.
-const pending = new Set<string>();
+// A question with no answer after this long, and no request from this
+// window waiting on it, has failed.
+const NO_ANSWER_MS = 200_000;
+
+// Kept outside the view, so leaving Ask and coming back finds them: answers
+// on their way, by conversation, each with what stops it, and the question
+// being typed.
+const pending = new Map<string, AbortController>();
 const listeners = new Set<() => void>();
 const settle = (id: string) => {
   pending.delete(id);
   listeners.forEach((f) => f());
 };
+let draft = "";
 
 // Web Speech API types (not in all TS lib versions)
 interface SpeechRecognitionInstance extends EventTarget {
@@ -78,7 +86,7 @@ function Answer({ text }: { text: string }) {
 
 
 export default function AskView() {
-  const { user, setView, notifySent, addToast, agentSession, adoptSolveAgent } = useApp();
+  const { user, setView, notifySent, addToast, agentSession, adoptSolveAgent, liveChanges } = useApp();
   const supabase = createClient();
   const [list, setList] = useState<Conversation[] | null>(null);
   const [openId, setOpenId] = useState<string | null>(() => {
@@ -89,17 +97,32 @@ export default function AskView() {
     }
   });
   const [messages, setMessages] = useState<Message[] | null>(openId ? null : []);
-  const [input, setInput] = useState("");
+  const [updatedAt, setUpdatedAt] = useState(0);
+  const [now, setNow] = useState(Date.now());
+  const [input, setInputState] = useState(draft);
+  const setInput = (v: string) => {
+    draft = v;
+    setInputState(v);
+  };
   const [recording, setRecording] = useState(false);
   const [listOpen, setListOpen] = useState(false);
   const [, bump] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const abortRef = useRef<AbortController | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const shownRef = useRef<string | null>(openId);
   shownRef.current = openId;
-  const working = !!openId && pending.has(openId);
+  // A question last in its conversation is still being answered: by this
+  // window, or by the server for a window since reloaded (or for Telegram).
+  const unanswered = !!openId && messages?.at(-1)?.role === "user";
+  const working = !!openId && (pending.has(openId) || (unanswered && now - updatedAt < NO_ANSWER_MS));
+  const noAnswer = unanswered && !working;
+
+  useEffect(() => {
+    if (!unanswered || pending.has(openId!) || now - updatedAt >= NO_ANSWER_MS) return;
+    const t = setTimeout(() => setNow(Date.now()), updatedAt + NO_ANSWER_MS - now + 50);
+    return () => clearTimeout(t);
+  }, [unanswered, updatedAt, now, openId]);
 
   useEffect(() => {
     const f = () => bump((n) => n + 1);
@@ -116,9 +139,10 @@ export default function AskView() {
 
   useEffect(() => {
     loadList();
-  }, [loadList]);
+  }, [loadList, liveChanges.conversations]);
 
-  // The open conversation, read again when its answer lands.
+  // The open conversation, read again when its answer lands (from this
+  // window's request, or written by the server for one it no longer waits on).
   useEffect(() => {
     try {
       if (openId) localStorage.setItem("tabellar_ask_open", openId);
@@ -130,18 +154,21 @@ export default function AskView() {
     let live = true;
     supabase
       .from("conversations")
-      .select("messages")
+      .select("messages, updated_at")
       .eq("id", openId)
       .maybeSingle()
       .then(({ data }) => {
         if (!live) return;
         if (!data) return setOpenId(null);
-        setMessages(((data as { messages: Message[] }).messages || []) as Message[]);
+        const row = data as { messages: Message[]; updated_at: string };
+        setMessages((row.messages || []) as Message[]);
+        setUpdatedAt(new Date(row.updated_at).getTime());
+        setNow(Date.now());
       });
     return () => {
       live = false;
     };
-  }, [openId, working]);
+  }, [openId, working, liveChanges.conversations]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
@@ -149,6 +176,7 @@ export default function AskView() {
 
   useEffect(() => {
     textareaRef.current?.focus();
+    fitInput();
   }, [openId]);
 
   // A local model reads Ask's prompt while the question is being typed.
@@ -180,12 +208,14 @@ export default function AskView() {
     el.style.height = Math.min(el.scrollHeight, 160) + "px";
   };
 
-  const send = async (text?: string) => {
+  // `base` is the conversation the question follows, when asking again
+  // drops a failed answer.
+  const send = async (text?: string, base?: Message[]) => {
     const question = (text ?? input).trim();
     if (!question || working || messages === null) return;
-    setInput("");
+    if (text === undefined) setInput("");
     if (textareaRef.current) textareaRef.current.style.height = "auto";
-    const before = messages;
+    const before = base ?? messages;
     const asked: Message[] = [...before, { role: "user", content: question }];
     setMessages(asked);
     const id = await save(openId, asked, question.replace(/\s+/g, " ").slice(0, 80));
@@ -194,15 +224,21 @@ export default function AskView() {
       setInput(question);
       return addToast("error", "The question was not saved. Try again.");
     }
-    if (!openId) setOpenId(id);
-    pending.add(id);
+    if (!openId) {
+      setOpenId(id);
+      try {
+        localStorage.setItem("tabellar_ask_open", id);
+      } catch {
+        /* this visit still shows it */
+      }
+    }
+    const controller = new AbortController();
+    pending.set(id, controller);
     listeners.forEach((f) => f());
     loadList();
 
     let reply: Message | null = null;
     let saved = false;
-    const controller = new AbortController();
-    abortRef.current = controller;
     // Long answers (several tools in a row) can take minutes on a local model.
     const timer = setTimeout(() => controller.abort("timeout"), 180_000);
     try {
@@ -231,7 +267,7 @@ export default function AskView() {
       saved = true;
       reply = { role: "assistant", content: String(body.reply), actions };
     } catch (err) {
-      if (controller.signal.aborted && controller.signal.reason !== "timeout") reply = null;
+      if (controller.signal.aborted && controller.signal.reason !== "timeout") reply = { role: "assistant", error: true, stopped: true, content: "Stopped." };
       else
         reply = {
           role: "assistant",
@@ -240,7 +276,6 @@ export default function AskView() {
         };
     } finally {
       clearTimeout(timer);
-      abortRef.current = null;
     }
     const after = reply ? [...asked, reply] : asked;
     if (!saved) await save(id, after, "");
@@ -249,10 +284,9 @@ export default function AskView() {
     loadList();
   };
 
-  const stop = () => abortRef.current?.abort("stopped");
+  const stop = () => openId && pending.get(openId)?.abort("stopped");
 
   const startNew = () => {
-    stop();
     setOpenId(null);
     setListOpen(false);
     setInput("");
@@ -282,7 +316,7 @@ export default function AskView() {
     };
     r.onresult = (e: SpeechRecognitionResultEvent) => {
       const said = e.results[0][0].transcript;
-      setInput((prev) => (prev ? `${prev} ${said}` : said));
+      setInput(draft ? `${draft} ${said}` : said);
       requestAnimationFrame(fitInput);
     };
     r.start();
@@ -371,16 +405,10 @@ export default function AskView() {
                     ) : (
                       <div key={i} className="flex flex-col gap-2">
                         {m.error ? (
-                          <p className="leading-normal text-danger" role="alert">
+                          <p className={`leading-normal ${m.stopped ? "text-ink3" : "text-danger"}`} role={m.stopped ? undefined : "alert"}>
                             {m.content}{" "}
                             {lastUser && i === messages.length - 1 && !working && (
-                              <button
-                                className="link !text-danger"
-                                onClick={() => {
-                                  setMessages(messages.slice(0, -2));
-                                  setTimeout(() => send(lastUser.content));
-                                }}
-                              >
+                              <button className={`link ${m.stopped ? "" : "!text-danger"}`} onClick={() => send(lastUser.content, messages.slice(0, -2))}>
                                 Ask again
                               </button>
                             )}
@@ -399,6 +427,14 @@ export default function AskView() {
                         )}
                       </div>
                     ),
+                  )}
+                  {noAnswer && lastUser && (
+                    <p className="leading-normal text-danger" role="alert">
+                      No answer came. The model may be busy or stopped; check Settings, under Models.{" "}
+                      <button className="link !text-danger" onClick={() => send(lastUser.content, messages.slice(0, -1))}>
+                        Ask again
+                      </button>
+                    </p>
                   )}
                   {working && (
                     <p className="flex items-center gap-1.5 text-xs text-ink3" role="status">
@@ -447,7 +483,7 @@ export default function AskView() {
               <button className={`iconbtn ${recording ? "!text-danger" : ""}`} onClick={toggleMic} disabled={working} aria-label={recording ? "Stop recording" : "Speak the question"} title={recording ? "Stop recording" : "Speak the question"}>
                 <Icon name={recording ? "stop" : "mic"} size={16} />
               </button>
-              {working && abortRef.current ? (
+              {working && openId && pending.has(openId) ? (
                 <button className="btn" onClick={stop}>
                   Stop
                 </button>

@@ -50,6 +50,17 @@ function trialLine(a: Automation): string {
   return a.spec.conditions.question ? `${n} of ${emails(t.of)} in the last 30 days` : `${emails(n)} in the last 30 days`;
 }
 
+// Kept outside the view, so leaving Automations and coming back finds them: the
+// sentence being typed, the one being read (with the automation it replaces),
+// why the last one could not be made, the open row and an edit under way. A
+// sentence read while the view is away opens its automation on the way back.
+const kept = { text: "", reading: "", error: "", open: null as string | null, editing: null as string | null, edited: "" };
+const watchers = new Set<() => void>();
+const keep = (k: Partial<typeof kept>) => {
+  Object.assign(kept, k);
+  watchers.forEach((f) => f());
+};
+
 function stateOf(d: Done): MailState {
   return d.status === "proposed" ? "need" : d.status === "failed" ? "failed" : d.status === "blocked" ? "held" : d.status === "done" ? "done" : "filed";
 }
@@ -59,13 +70,21 @@ export default function AutomationsView() {
   const supabase = createClient();
   const [list, setList] = useState<Automation[] | null>(null);
   const [failed, setFailed] = useState(false);
-  const [text, setText] = useState("");
-  const [reading, setReading] = useState("");
-  const [error, setError] = useState("");
-  const [open, setOpen] = useState<string | null>(null);
-  const [cursorId, setCursorId] = useState<string | null>(null);
-  const [editing, setEditing] = useState<string | null>(null);
-  const [edited, setEdited] = useState("");
+  const [, bump] = useState(0);
+  useEffect(() => {
+    const f = () => bump((n) => n + 1);
+    watchers.add(f);
+    return () => {
+      watchers.delete(f);
+    };
+  }, []);
+  const { text, reading, error, open, editing, edited } = kept;
+  const setText = (v: string) => keep({ text: v });
+  const setError = (v: string) => keep({ error: v });
+  const setOpen = (v: string | null) => keep({ open: v });
+  const setEditing = (v: string | null) => keep({ editing: v });
+  const setEdited = (v: string) => keep({ edited: v });
+  const [cursorId, setCursorId] = useState<string | null>(open);
   const [busy, setBusy] = useState<string | null>(null);
   const [email, setEmail] = useState<string | null>(null);
   const [done, setDone] = useState<Done[] | null>(null);
@@ -113,9 +132,8 @@ export default function AutomationsView() {
 
   const compile = async (sentence: string, id?: string) => {
     const s = sentence.trim();
-    if (!s || reading) return;
-    setReading(s);
-    setError("");
+    if (!s || kept.reading) return;
+    keep({ reading: s, error: "" });
     try {
       const r = (await api("/automations/compile", { text: s, id })) as { id?: string; rule?: string };
       if (r.rule) {
@@ -131,7 +149,7 @@ export default function AutomationsView() {
       setError((e as Error).message);
       if (!id) setText(s);
     } finally {
-      setReading("");
+      keep({ reading: "" });
     }
   };
 

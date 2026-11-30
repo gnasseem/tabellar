@@ -40,6 +40,8 @@ const SCHEMA: Record<string, { cols: Record<string, string>; unique?: string[][]
       autonomy_level: 'text ! ="suggest"', engine_paused: "bool ! =false",
       autopilot_delay_min: "int ! =5", autopilot_daily_cap: "int ! =5", autopilot_known_only: "bool ! =true",
       first_read: "json", facts_at: "time", rules_version: "int ! =0", label_suggestions: "json", read_days: "int ! =30",
+      // How the user handles each kind of sender and topic, and how they write (persona.ts).
+      persona: "json",
       // The first-run step the window is on (onboarding.ts); "done" after it.
       onboarding: 'text ! ="done"',
       // The day the line on drafts sent unchanged was shown, "done" once answered (brief.ts).

@@ -823,8 +823,9 @@ const v1Todos = await todosFor(v1);
 ok("a todo from a sender the user does not know becomes a question", () => {
   assert.equal(v1Todos.length, 0);
   assert.equal(vq?.status, "open");
-  assert.equal(vq.text, "Do you deal with Voyage AI?");
-  assert.deepEqual((vq.options as { label: string }[]).map((o) => o.label), ["Yes", "No, ignore them", "Not now"]);
+  assert.equal(vq.text, "Is Voyage AI (hello@voyageai.example) someone you deal with?");
+  assert.deepEqual((vq.options as { label: string }[]).map((o) => o.label).slice(1), ["No, keep them quiet", "Not now"]);
+  assert.match(String(vq.detail), /^If yes, Tabellar will /);
 });
 await db.from("todos").insert({ user_id: userId, text: "Try voyage-3", email_id: v1, source: "tabellar" });
 await profile.answer(userId, vq.id, 1);

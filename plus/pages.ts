@@ -8,6 +8,7 @@ h1{color:var(--ink);font-size:1.9rem;line-height:1.2;margin:0 0 .75rem}h2{color:
 .plans{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));margin:2rem 0}.plan{border:1px solid var(--line);border-radius:14px;padding:1.25rem}.price{color:var(--ink);font-size:1.5rem;font-weight:650}
 button,.go{display:inline-block;font:inherit;font-weight:600;border:0;border-radius:10px;padding:.6rem 1.1rem;background:var(--wax);color:var(--bg);cursor:pointer;text-decoration:none}button:disabled{opacity:.5;cursor:default}
 form{display:flex;flex-wrap:wrap;gap:.5rem;margin:.75rem 0 0}input{font:inherit;flex:1;min-width:12rem;padding:.55rem .75rem;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);text-transform:uppercase}
+table{width:100%;border-collapse:collapse;font-size:.9rem}td{padding:.45rem .5rem .45rem 0;border-bottom:1px solid var(--line);vertical-align:middle}td:last-child{text-align:right}button.small{padding:.3rem .7rem;font-size:.85rem;margin-left:.5rem}select{font:inherit;padding:.55rem .75rem;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}input[type=number]{text-transform:none;min-width:7rem;flex:0 1 9rem}#made p{display:flex;align-items:center;gap:.5rem}#made code{flex:1}
 code{display:block;padding:.75rem;border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere;color:var(--ink);user-select:all}.small{font-size:.875rem}`;
 
 export function page(title: string, body: string): string {
@@ -102,6 +103,79 @@ const look = async (n) => {
   add("code", code);
 };
 look(0);
+</script>`,
+  );
+}
+
+// The dashboard: codes to give, who has one, and ending either. The secret
+// comes in the link's fragment once and is kept in this browser.
+export function adminPage(nonce: string): string {
+  return page(
+    "Tabellar+ dashboard",
+    `<h1>Tabellar+ dashboard</h1><p id="note" role="status"></p>
+<div id="in" hidden>
+<div class="plan"><h2>Make codes</h2><p class="small">One code a friend, good once. They enter it on the front page (the link fills it in), or a Tabellar+ code in Tabellar's model step. A Tabellar++ code takes a server only once it is used.</p>
+<form id="make"><select id="plan" aria-label="Plan"><option value="plus">Tabellar+</option><option value="plusplus">Tabellar++</option></select>
+<input id="dollars" type="number" min="1" max="50" step="0.5" value="1" aria-label="Dollars a month" title="Most it costs you a month, in dollars">
+<input id="months" type="number" min="1" step="1" placeholder="Months (no end)" aria-label="Months">
+<input id="count" type="number" min="1" max="100" value="1" aria-label="How many" title="How many codes">
+<button>Make</button></form>
+<div id="made"></div></div>
+<h2 style="margin-top:2rem">People</h2><table id="people"></table>
+<h2 style="margin-top:2rem">Codes not used yet</h2><table id="codes"></table>
+</div>
+<script nonce="${nonce}">
+if (location.hash.length > 20) { try { localStorage.setItem("tabellar-admin", location.hash.slice(1)); } catch {} history.replaceState(null, "", "/admin"); }
+let secret = ""; try { secret = localStorage.getItem("tabellar-admin") || ""; } catch {}
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, more) => Object.assign(document.createElement(tag), { textContent: text ?? "" }, more);
+const day = (iso) => iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
+const PLAN = { plus: "Tabellar+", plusplus: "Tabellar++" };
+const call = async (what, body) => {
+  const r = await fetch("/api/admin/" + what, { method: "POST", headers: { Authorization: "Bearer " + secret }, body: JSON.stringify(body || {}) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || "That did not work.");
+  return d;
+};
+const row = (table, cells, action) => {
+  const tr = table.appendChild(el("tr"));
+  for (const c of cells) tr.appendChild(el("td", c));
+  const td = tr.appendChild(el("td"));
+  if (action) td.appendChild(el("button", action.label, { className: "small", onclick: action.run }));
+};
+const ender = (id, what) => ({ label: "End", run: async () => {
+  if (!confirm("End " + what + "? It stops working at once.")) return;
+  try { await call("end", { id }); load(); } catch (e) { $("note").textContent = e.message; }
+} });
+async function load() {
+  let d;
+  try { d = await call("overview"); } catch (e) { $("note").textContent = secret ? e.message : "Open the dashboard from its link."; return; }
+  $("in").hidden = false;
+  $("note").textContent = (d.keys ? "Model keys come from " + d.keys + ". " : "No model keys yet: codes cannot get a key. ") + "Tabellar++ servers: " + d.servers.used + " of " + d.servers.max + ".";
+  $("people").replaceChildren();
+  if (!d.people.length) row($("people"), ["Nobody yet."]);
+  for (const p of d.people) row($("people"), [PLAN[p.plan], "$" + p.limit + " a month", p.status === "active" ? (p.until ? "until " + day(p.until) : "no end") : "ended" + (p.ends_at ? ", server kept until " + day(p.ends_at) : ""), p.seen_at ? "seen " + day(p.seen_at) : "not used yet", p.error || ""], p.status === "active" ? ender(p.id, "this person's " + PLAN[p.plan]) : null);
+  $("codes").replaceChildren();
+  if (!d.codes.length) row($("codes"), ["None."]);
+  for (const g of d.codes) row($("codes"), [PLAN[g.plan], "$" + g.limit + " a month", g.months ? g.months + " months" : "no end", "made " + day(g.created_at)], ender(g.id, "this unused code"));
+}
+$("make").onsubmit = async (e) => {
+  e.preventDefault();
+  const b = e.submitter || $("make").querySelector("button");
+  b.disabled = true;
+  try {
+    const codes = await call("codes", { plan: $("plan").value, dollars: $("dollars").value, months: $("months").value, count: $("count").value });
+    $("made").replaceChildren(el("p", "Shown only now. Send each friend their link.", { className: "small" }));
+    for (const c of codes) {
+      const line = $("made").appendChild(el("p"));
+      line.appendChild(el("code", c.link));
+      line.appendChild(el("button", "Copy", { className: "small", onclick: (ev) => navigator.clipboard.writeText(c.link).then(() => (ev.target.textContent = "Copied")) }));
+    }
+    load();
+  } catch (err) { $("note").textContent = err.message; }
+  b.disabled = false;
+};
+load();
 </script>`,
   );
 }
