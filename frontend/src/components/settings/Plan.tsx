@@ -121,7 +121,7 @@ function Codes() {
             </select>
           </label>
           <label className="text-xs text-ink2">
-            Most a month, $
+            $ a month, at most
             <input className={`${field} mt-1`} type="number" min="1" max="50" step="0.5" value={form.dollars} onChange={set("dollars")} />
           </label>
           <label className="text-xs text-ink2">
