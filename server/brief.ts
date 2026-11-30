@@ -7,16 +7,15 @@
 // Each line that needs the user, and each person they wait on, carries its
 // answers (answers.ts), so nothing has to be opened to deal with it.
 //
+// Every line that is about an email says what the email says (its summary),
+// so a decision can be made without opening it.
+//
 // profiles.brief holds the settings: the time of day a new Brief starts, how
-// long it is, which sections it has, whether a notification with its first
-// three lines goes out then, and an optional opening paragraph with
-// its tone. The paragraph is one model call, made at that time from the
-// same lines and kept in profiles.brief_summary.
+// long it is, which sections it has, and whether it goes out then (a
+// notification, and the whole Brief on Telegram).
 
 import { db } from "./db.ts";
-import { briefParagraph } from "./ai.ts";
 import type { Away } from "./awake.ts";
-import { modelConfigured } from "./llm.ts";
 import { options, type Options } from "./answers.ts";
 import { draftsKept } from "./drafts.ts";
 import { normalizeLevel } from "./policy.ts";
@@ -25,19 +24,15 @@ import { inQuietHours, notify, wallClock, minutes, type Hours } from "./notify.t
 import { allPrefs, displayName, namesOf, pick, stops } from "./profile.ts";
 
 const HANDLED_MAX = 200;
+const ASKS_DAYS = 3;
 const DAY = 86_400_000;
 
 // ── Settings ────────────────────────────────────────────────────────────────
 
 export const SECTIONS = ["needs", "waiting", "calendar", "handled"] as const;
-const LENGTHS = { short: { needs: 3, waiting: 3 }, standard: { needs: 5, waiting: 5 }, long: { needs: 10, waiting: 10 } };
-export const TONES: Record<string, string> = {
-  plain: "Plain and factual.",
-  warm: "Warm and friendly, like a good assistant, without flattery.",
-  blunt: "Blunt: short sentences, the most pressing thing first, nothing else.",
-};
+const LENGTHS = { short: { needs: 3, waiting: 3 }, standard: { needs: 6, waiting: 5 }, long: { needs: 12, waiting: 10 } };
 
-export type BriefSettings = { time: string; length: keyof typeof LENGTHS; sections: string[]; summary: boolean; tone: string; notify: boolean };
+export type BriefSettings = { time: string; length: keyof typeof LENGTHS; sections: string[]; notify: boolean };
 
 export function briefSettings(stored: unknown): BriefSettings {
   const b = (stored ?? {}) as Partial<BriefSettings>;
@@ -45,8 +40,6 @@ export function briefSettings(stored: unknown): BriefSettings {
     time: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(b.time)) ? String(b.time) : "08:00",
     length: b.length && b.length in LENGTHS ? b.length : "standard",
     sections: Array.isArray(b.sections) ? SECTIONS.filter((s) => b.sections!.includes(s)) : [...SECTIONS],
-    summary: b.summary !== false,
-    tone: b.tone && b.tone in TONES ? b.tone : "plain",
     notify: b.notify !== false,
   };
 }
@@ -66,9 +59,11 @@ export function briefDay(settings: BriefSettings, tz: string, at = new Date()): 
 
 export type NeedItem = Options & {
   key: string;
-  kind: "reply" | "forward" | "approve" | "meeting" | "todo" | "question" | "back" | "read" | "proof";
+  kind: "reply" | "forward" | "approve" | "meeting" | "todo" | "question" | "back" | "read" | "asks" | "proof";
   who: string; // the person, or "Todo", or "Tabellar"
   text: string; // one line: what it is
+  about: string; // what the email says, in a sentence, when it is about one
+  subject: string; // the email's subject, when it is about one
   email_id: string | null;
   id: string; // the draft, action, meeting, todo or question
   start?: string; // a meeting's start
@@ -91,7 +86,8 @@ export type Digest = { id: string; title: string; at: string; items: { email_id:
 
 // What was put on the calendar, moved or taken off by mail.
 export type Change = { id: string; text: string; email_id: string | null; at: string };
-export type Brief = { settings: BriefSettings; changes: Change[]; away: string | null; summary: string | null; digests: Digest[]; needs: NeedItem[]; more: number; proof: NeedItem | null; waiting: WaitingItem[]; waitingMore: number; news: NewsItem[]; newsMore: number; handled: HandledItem[]; day: string; at: string };
+// `news` is for Ask and connected programs; the window and Telegram leave it out.
+export type Brief = { settings: BriefSettings; changes: Change[]; away: string | null; digests: Digest[]; needs: NeedItem[]; more: number; proof: NeedItem | null; waiting: WaitingItem[]; waitingMore: number; news: NewsItem[]; newsMore: number; handled: HandledItem[]; day: string; at: string };
 
 type Row = Record<string, unknown>;
 
@@ -99,27 +95,25 @@ const CATEGORY: Record<string, string> = { "action-required": "Action required",
 // What was done about mail worth knowing, as its line says it (not its labels).
 const DONE_WORDS = new Set(["Todo added", "Replied", "Meeting proposed", "Unsubscribed", "Snoozed", "On calendar"]);
 
-// A proposal in a line, about the thing rather than the person (the person
-// is the line's first column).
-function proposalText(p: Row, subject: string | undefined): string {
+// What a proposal would do, in a few words: the decision the line asks for.
+function proposalText(p: Row): string {
   const d = (p.detail as Row | null) ?? {};
-  if (p.kind === "draft" && d.forward) return `Forward to approve: ${String(d.subject ?? "")}`;
-  if (p.kind === "draft" || p.kind === "send") return `Reply to approve: ${subject ?? String(d.subject ?? "")}`;
-  if (p.kind === "todo") return `Todo to approve: ${String(d.text ?? "")}`;
-  if (p.kind === "meeting") return `Meeting to approve: ${String(d.title ?? "")}`;
-  return subject && ["archive", "read", "snooze", "label", "vip"].includes(String(p.kind)) ? `${String(p.summary)}: ${subject}` : String(p.summary ?? "");
+  if (p.kind === "draft" && d.forward) return `Forward ${String(d.subject ?? "")}`;
+  if (p.kind === "draft" || p.kind === "send") return "Send the reply Tabellar wrote?";
+  if (p.kind === "todo") return `Add the todo "${String(d.text ?? "")}"?`;
+  if (p.kind === "meeting") return `Put "${String(d.title ?? "")}" on your calendar?`;
+  return `${String(p.summary ?? "")}?`;
 }
 
 // The lines past its length are counted; `all` lists them too.
 const ALL_MAX = 100;
 export async function brief(userId: string, { all: every = false } = {}): Promise<Brief> {
-  const { data: profile } = await db.from("profiles").select("working_hours, brief, brief_summary, autonomy_level, proof, away").eq("id", userId).maybeSingle();
+  const { data: profile } = await db.from("profiles").select("working_hours, brief, autonomy_level, proof, away").eq("id", userId).maybeSingle();
   const settings = briefSettings(profile?.brief);
   const { day: today, since } = briefDay(settings, zoneOf(profile));
-  const written = profile?.brief_summary as Summary | null;
   const max = LENGTHS[settings.length];
 
-  const [drafts, proposals, meetings, todos, questions, recent, prefs, owed, back, hidden, unread, placed, gathered, events, leaving] = await Promise.all([
+  const [drafts, proposals, meetings, todos, questions, recent, prefs, owed, back, hidden, unread, placed, gathered, events, leaving, asking] = await Promise.all([
     db.from("draft_emails").select("id, email_id, subject, to_addresses, forward, created_at").eq("user_id", userId).or("email_id.not.is.null,forward.not.is.null").order("created_at", { ascending: false }).limit(200),
     db.from("action_log").select("id, kind, email_id, summary, detail, hash, created_at").eq("user_id", userId).eq("status", "proposed").or("kind.neq.label,source.eq.automation").order("created_at", { ascending: false }).limit(200),
     db.from("meetings").select("id, email_id, title, start_time, as_written").eq("user_id", userId).eq("status", "proposed").order("start_time", { ascending: true }).limit(100),
@@ -141,6 +135,20 @@ export async function brief(userId: string, { all: every = false } = {}): Promis
     db.from("automations").select("id, text, digest").eq("user_id", userId).not("digest", "is", null),
     db.from("action_log").select("id, summary, email_id, created_at").eq("user_id", userId).eq("kind", "event").eq("status", "done").gte("created_at", since).order("created_at", { ascending: false }).limit(20),
     db.from("scheduled_emails").select("thread_id").eq("user_id", userId).eq("status", "pending"),
+    // Mail of the last days that asks the user and has nothing made for it yet.
+    db
+      .from("emails")
+      .select("id, thread_id, subject, sender, sender_email, received_at, email_processed!inner(category, calendar, summary)")
+      .eq("user_id", userId)
+      .eq("is_archived", false)
+      .eq("is_snoozed", false)
+      .is("resolved_at", null)
+      .eq("is_calendar", false)
+      .eq("email_processed.category", "action-required")
+      .not("label_ids", "cs", '{"SENT"}')
+      .gte("received_at", new Date(Date.now() - ASKS_DAYS * DAY).toISOString())
+      .order("received_at", { ascending: false })
+      .limit(100),
   ]);
   // Where an automation put an email: first, or out of the Brief.
   const place = new Map<string, string>(((placed.data ?? []) as Row[]).map((r) => [String(r.email_id), String(r.brief)]));
@@ -148,21 +156,28 @@ export async function brief(userId: string, { all: every = false } = {}): Promis
   const snoozed = new Set((hidden.data ?? []).map((e) => String(e.id)));
   for (const r of [drafts, proposals, meetings]) r.data = ((r.data ?? []) as Row[]).filter((x) => !snoozed.has(String(x.email_id ?? "")) && place.get(String(x.email_id ?? "")) !== "out");
 
-  // The people the needs are about, by email.
+  // The people the needs are about, and what each email says, by email.
   const ids = new Set<string>();
-  for (const r of [...(drafts.data ?? []), ...(proposals.data ?? []), ...(meetings.data ?? []), ...(todos.data ?? [])] as Row[]) if (r.email_id) ids.add(String(r.email_id));
-  const senders = new Map<string, { who: string; address: string; subject: string; received: string; own: boolean; thread: string }>();
+  for (const r of [...(drafts.data ?? []), ...(proposals.data ?? []), ...(meetings.data ?? []), ...(todos.data ?? []), ...(questions.data ?? [])] as Row[]) if (r.email_id) ids.add(String(r.email_id));
+  const senders = new Map<string, { who: string; address: string; subject: string; received: string; own: boolean; thread: string; about: string }>();
   const list = [...ids];
   for (let i = 0; i < list.length; i += 300) {
-    const { data } = await db.from("emails").select("id, sender, sender_email, recipients, subject, received_at, label_ids, thread_id").in("id", list.slice(i, i + 300));
+    const { data } = await db.from("emails").select("id, sender, sender_email, recipients, subject, snippet, received_at, label_ids, thread_id, email_processed(summary)").in("id", list.slice(i, i + 300));
     for (const e of (data ?? []) as Row[]) {
       // On the user's own mail it is about the one it went to.
       const own = ((e.label_ids as string[] | null) ?? []).includes("SENT");
       const to = String(e.recipients ?? "").split(",")[0].trim();
-      senders.set(String(e.id), { own, thread: String(e.thread_id ?? ""), who: own ? displayName(to, to) : displayName(e.sender as string, String(e.sender_email ?? "")), address: String(e.sender_email ?? "").toLowerCase(), subject: String(e.subject || "(no subject)"), received: String(e.received_at ?? "") });
+      const p = (Array.isArray(e.email_processed) ? e.email_processed[0] : e.email_processed) as Row | null;
+      senders.set(String(e.id), { own, thread: String(e.thread_id ?? ""), who: own ? displayName(to, to) : displayName(e.sender as string, String(e.sender_email ?? "")), address: String(e.sender_email ?? "").toLowerCase(), subject: String(e.subject || "(no subject)"), received: String(e.received_at ?? ""), about: String(p?.summary || e.snippet || "").trim() });
     }
   }
   const whoOf = (emailId: unknown) => senders.get(String(emailId ?? ""))?.who ?? "";
+  const matters = (address: unknown) => pick(prefs, String(address ?? "").toLowerCase(), "").some((p) => p.value === "vip");
+  // What a line about an email shows beside its decision.
+  const of = (emailId: unknown) => {
+    const e = senders.get(String(emailId ?? ""));
+    return { about: e?.about ?? "", subject: e?.subject ?? "" };
+  };
   const vip = (emailId: unknown) => pick(prefs, senders.get(String(emailId ?? ""))?.address ?? "", "").some((p) => p.value === "vip");
 
   // Ranked: an overdue todo, a meeting in the next day, a reply for someone
@@ -175,46 +190,68 @@ export async function brief(userId: string, { all: every = false } = {}): Promis
   for (const d of (drafts.data ?? []) as Row[]) {
     const handsOn = (d.forward as { email_id?: string } | null)?.email_id;
     if (handsOn) {
-      all.push({ key: `draft:${d.id}`, kind: "forward", who: String((d.to_addresses as string[] | null)?.[0] ?? ""), text: `Forward drafted: ${String(d.subject ?? "")}`, email_id: handsOn, id: String(d.id), rank: 3, at: String(d.created_at) });
+      all.push({ key: `draft:${d.id}`, kind: "forward", who: String((d.to_addresses as string[] | null)?.[0] ?? ""), text: `Forward ${String(d.subject ?? "")}?`, ...of(handsOn), email_id: handsOn, id: String(d.id), rank: 3, at: String(d.created_at) });
       continue;
     }
     if (!d.email_id) continue;
     draftedEmails.add(String(d.email_id));
     const s = senders.get(String(d.email_id));
-    all.push({ key: `draft:${d.id}`, kind: "reply", who: s?.who || String((d.to_addresses as string[] | null)?.[0] ?? ""), text: `${s?.own ? "Follow-up" : "Reply"} drafted: ${s?.subject ?? String(d.subject ?? "")}`, email_id: String(d.email_id), id: String(d.id), rank: vip(d.email_id) ? 2 : 3, at: String(d.created_at) });
+    all.push({ key: `draft:${d.id}`, kind: "reply", who: s?.who || String((d.to_addresses as string[] | null)?.[0] ?? ""), text: s?.own ? "Send the follow-up Tabellar wrote?" : "Send the reply Tabellar wrote?", ...of(d.email_id), email_id: String(d.email_id), id: String(d.id), rank: vip(d.email_id) ? 2 : 3, at: String(d.created_at) });
   }
   for (const p of (proposals.data ?? []) as Row[]) {
     if (p.kind === "draft" && draftedEmails.has(String(p.email_id))) continue;
-    all.push({ key: `act:${p.id}`, kind: "approve", who: whoOf(p.email_id) || "Tabellar", text: proposalText(p, senders.get(String(p.email_id ?? ""))?.subject), email_id: (p.email_id as string) ?? null, id: String(p.id), rank: vip(p.email_id) ? 2 : 3, at: String(p.created_at) });
+    all.push({ key: `act:${p.id}`, kind: "approve", who: whoOf(p.email_id) || "Tabellar", text: proposalText(p), ...of(p.email_id), email_id: (p.email_id as string) ?? null, id: String(p.id), rank: vip(p.email_id) ? 2 : 3, at: String(p.created_at) });
   }
   const soon = Date.now() + DAY;
   for (const m of (meetings.data ?? []) as Row[]) {
     const start = String(m.start_time);
     if (new Date(start).getTime() < Date.now() - 3_600_000) continue; // already over
-    all.push({ key: `meeting:${m.id}`, kind: "meeting", who: whoOf(m.email_id) || "Meeting", text: String(m.title ?? "Meeting"), email_id: (m.email_id as string) ?? null, id: String(m.id), start, rank: new Date(start).getTime() < soon ? 1 : 4, at: start });
+    all.push({ key: `meeting:${m.id}`, kind: "meeting", who: whoOf(m.email_id) || "Meeting", text: `Put "${String(m.title ?? "Meeting")}" on your calendar?`, ...of(m.email_id), email_id: (m.email_id as string) ?? null, id: String(m.id), start, rank: new Date(start).getTime() < soon ? 1 : 4, at: start });
   }
   for (const t of (todos.data ?? []) as Row[]) {
     const due = String(t.due);
-    all.push({ key: `todo:${t.id}`, kind: "todo", who: whoOf(t.email_id) || "Todo", text: String(t.text), email_id: (t.email_id as string) ?? null, id: String(t.id), due, rank: due < today ? 0 : 5, at: due });
+    all.push({ key: `todo:${t.id}`, kind: "todo", who: whoOf(t.email_id) || "Todo", text: String(t.text), ...of(t.email_id), email_id: (t.email_id as string) ?? null, id: String(t.id), due, rank: due < today ? 0 : 5, at: due });
   }
-  const open = (questions.data ?? []) as Row[];
-  if (open.length) {
-    const q = open[0];
-    all.push({ key: `question:${q.id}`, kind: "question", who: "Tabellar", text: open.length === 1 ? String(q.text) : `${open.length} questions, the first: ${String(q.text)}`, email_id: (q.email_id as string) ?? null, id: String(q.id), rank: 6, at: "" });
+  // Each open question on a line of its own, beside the email it came from.
+  for (const q of (questions.data ?? []) as Row[]) {
+    all.push({ key: `question:${q.id}`, kind: "question", who: whoOf(q.email_id) || "Tabellar", text: String(q.text), ...of(q.email_id), email_id: (q.email_id as string) ?? null, id: String(q.id), rank: q.email_id ? 3.5 : 6, at: "" });
   }
   // One line per thread is enough: mail with a line of its own already is not repeated.
   const listed = new Set(all.map((n) => n.email_id));
   for (const e of (back.data ?? []) as Row[]) {
     if (listed.has(String(e.id))) continue;
     listed.add(String(e.id));
-    all.push({ key: `back:${e.id}`, kind: "back", who: displayName(e.sender as string, String(e.sender_email ?? "")), text: `Back from snooze: ${e.subject || "(no subject)"}`, email_id: String(e.id), id: String(e.id), rank: 2, at: String(e.snooze_until) });
+    all.push({ key: `back:${e.id}`, kind: "back", who: displayName(e.sender as string, String(e.sender_email ?? "")), text: "Back from snooze", about: "", subject: String(e.subject || "(no subject)"), email_id: String(e.id), id: String(e.id), rank: 2, at: String(e.snooze_until) });
   }
-  const matters = (address: unknown) => pick(prefs, String(address ?? "").toLowerCase(), "").some((p) => p.value === "vip");
   for (const e of (unread.data ?? []) as Row[]) {
     const at = place.get(String(e.id));
     if (listed.has(String(e.id)) || at === "out" || (at !== "first" && !matters(e.sender_email))) continue;
     const p = (Array.isArray(e.email_processed) ? e.email_processed[0] : e.email_processed) as Row | null;
-    all.push({ key: `read:${e.id}`, kind: "read", who: displayName(e.sender as string, String(e.sender_email ?? "")), text: String(p?.summary || e.subject || "(no subject)"), email_id: String(e.id), id: String(e.id), rank: 2.5, at: String(e.received_at) });
+    all.push({ key: `read:${e.id}`, kind: "read", who: displayName(e.sender as string, String(e.sender_email ?? "")), text: "Unread, from someone who matters", about: String(p?.summary || ""), subject: String(e.subject || "(no subject)"), email_id: String(e.id), id: String(e.id), rank: 2.5, at: String(e.received_at) });
+  }
+  // Mail that asks the user, with nothing made for it: no draft (they deal with
+  // it themselves, or Tabellar was told to only tell them), not answered in its
+  // thread since, nothing done about it. One line a thread.
+  const asks = ((asking.data ?? []) as Row[]).filter((e) => !listed.has(String(e.id)) && place.get(String(e.id)) !== "out" && !stops(pick(prefs, String(e.sender_email ?? ""), String(e.subject ?? "")), "notify"));
+  const askThreads = [...new Set(asks.map((e) => String(e.thread_id ?? "")).filter(Boolean))];
+  const lastSent = new Map<string, string>();
+  const actedOn = new Set<string>();
+  if (asks.length) {
+    const [{ data: sent }, { data: log }] = await Promise.all([
+      db.from("emails").select("thread_id, received_at").eq("user_id", userId).contains("label_ids", ["SENT"]).in("thread_id", askThreads),
+      db.from("action_log").select("email_id").eq("user_id", userId).in("status", ["done", "proposed"]).in("kind", ["draft", "send", "todo", "meeting", "event", "archive", "snooze"]).in("email_id", asks.map((e) => String(e.id))),
+    ]);
+    for (const r of (sent ?? []) as Row[]) if (String(r.received_at) > (lastSent.get(String(r.thread_id)) ?? "")) lastSent.set(String(r.thread_id), String(r.received_at));
+    for (const r of (log ?? []) as Row[]) actedOn.add(String(r.email_id));
+  }
+  const askedIn = new Set<string>();
+  for (const e of asks) {
+    const thread = String(e.thread_id || e.id);
+    const p = (Array.isArray(e.email_processed) ? e.email_processed[0] : e.email_processed) as Row | null;
+    if (p?.calendar || actedOn.has(String(e.id)) || askedIn.has(thread) || (lastSent.get(thread) ?? "") > String(e.received_at)) continue;
+    askedIn.add(thread);
+    listed.add(String(e.id));
+    all.push({ key: `asks:${e.id}`, kind: "asks", who: displayName(e.sender as string, String(e.sender_email ?? "")), text: "Asks you, and nothing is drafted", about: String(p?.summary || ""), subject: String(e.subject || "(no subject)"), email_id: String(e.id), id: String(e.id), rank: matters(e.sender_email) ? 2 : 3.2, at: String(e.received_at) });
   }
   for (const n of all) if (n.email_id && place.get(n.email_id) === "first") n.rank = -1;
   // A bare address is a person's or company's name where one is known.
@@ -309,9 +346,6 @@ export async function brief(userId: string, { all: every = false } = {}): Promis
   }
   const allNews = [...asking, ...told];
   const news = allNews.slice(0, every ? ALL_MAX : max.needs);
-  // Every line the paragraph could have been written from, in the sections shown.
-  const has = (section: string) => settings.sections.includes(section);
-  const openKeys = [...all.map((n) => n.key), ...(has("waiting") ? waiting.map((w) => `wait:${w.key}`) : []), ...(has("handled") ? allNews.map((n) => n.key) : [])];
 
   // Digests gathered since this Brief began.
   const digests: Digest[] = [];
@@ -331,8 +365,6 @@ export async function brief(userId: string, { all: every = false } = {}): Promis
     changes: ((events.data ?? []) as Row[]).map((r) => ({ id: String(r.id), text: String(r.summary), email_id: (r.email_id as string) ?? null, at: String(r.created_at) })),
     away: await awayLine(userId, profile?.away as Away | null),
     digests,
-    // Written from all three kinds of line, so it is stale once one of those goes or a new one leads.
-    summary: settings.summary && current(written, today, settings, openKeys, [...needs.slice(0, LEADS).map((n) => n.key), ...(has("handled") ? news.slice(0, 2).map((n) => n.key) : [])]) ? written!.text : null,
     needs,
     more: Math.max(0, all.length - length),
     proof: await proofLine(userId, profile, today),
@@ -424,7 +456,8 @@ const LATE_MIN = 6 * 60;
 const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 
 // Once a day, when the Brief's time has come (or the quiet hours it fell in
-// are over), its first three lines. Nothing when nothing needs the user, or
+// are over): how many things need the user and the first three, or that
+// nothing does. On Telegram it is the whole Brief, with its answers. Nothing
 // when the Mac was off until long after. Mail still being read (not `fresh`)
 // holds it for at most half an hour, from when its time came or the machine
 // woke (`awake` ms ago). Returns whether it went out.
@@ -437,95 +470,10 @@ export async function tellBrief(userId: string, { at = new Date(), fresh = true,
   await db.from("profiles").update({ brief_told: day }).eq("id", userId);
   if (past > LATE_MIN) return false;
   const b = await brief(userId);
-  if (!b.needs.length) return false;
   const count = b.needs.length + b.more;
-  const title = `${count} ${count === 1 ? "thing needs" : "things need"} you today`;
-  if (me.notification_preview === false) notify({ title: "Brief", body: title, brief: b });
-  else notify({ title: "Brief", subtitle: title, brief: b, body: b.needs.slice(0, 3).map((n) => short(n.who === "Todo" || n.who === "Tabellar" ? n.text : `${n.who}: ${n.text}`, 76)).join("\n") });
+  const title = count ? `${count} ${count === 1 ? "decision waits" : "decisions wait"} for you` : "Nothing needs you today";
+  const lines = b.needs.slice(0, 3).map((n) => short(n.who === "Todo" || n.who === "Tabellar" ? n.text : `${n.who}: ${n.about || n.subject || n.text}`, 76));
+  if (me.notification_preview === false || !lines.length) notify({ title: "Brief", body: title, brief: b });
+  else notify({ title: "Brief", subtitle: title, brief: b, body: lines.join("\n") });
   return true;
-}
-
-// ── The paragraph ───────────────────────────────────────────────────────────
-
-// `v` is the shape of the lines it was written from: a paragraph from older
-// lines is written again.
-type Summary = { day: string; tone: string; text: string; keys: string[]; v?: number };
-const LINES_V = 2;
-
-// Today's, in the tone chosen, from lines of today's shape; nothing it was
-// written from has been dealt with since, the first lines now were among
-// those it was written from, and one written when there was nothing is
-// written again once there is something.
-const LEADS = 3;
-function current(s: Summary | null, day: string, settings: BriefSettings, open: string[], leads: string[]): boolean {
-  if (!s || s.day !== day || s.tone !== settings.tone || s.v !== LINES_V) return false;
-  return s.keys.length > 0 === open.length > 0 && s.keys.every((k) => open.includes(k)) && leads.every((k) => s.keys.includes(k));
-}
-
-// Every number and name the paragraph gives is in the lines it was written from.
-export function supported(text: string, lines: string): boolean {
-  const have = lines.toLowerCase();
-  const numbers = text.match(/\d+(?:[:.]\d+)?/g) ?? [];
-  if (numbers.some((n) => !have.includes(n))) return false;
-  const names = [...text.matchAll(/(?<![.!?]\s|^|\n)\b\p{Lu}[\p{L}'-]+/gu)].map((m) => m[0].toLowerCase().replace(/'s$/, ""));
-  return names.every((n) => have.includes(n) || /^(i|today|tomorrow|yesterday|(mon|tues|wednes|thurs|fri|satur|sun)day|january|february|march|april|may|june|july|august|september|october|november|december|tabellar)$/.test(n));
-}
-
-function linesFor(b: Brief): string {
-  const line = (n: NeedItem): string => {
-    const about = n.text.replace(/^(Reply|Follow-up) drafted: |^Reply to approve: /, "");
-    if (n.kind === "reply" || /^Reply to approve/.test(n.text)) return `A reply to ${n.who} about "${about}" is drafted and waits for the user to send it`;
-    if (n.kind === "forward") return `A forward to ${n.who} is drafted and waits for the user to send it: ${n.text.replace(/^Forward drafted: /, "")}`;
-    if (n.kind === "meeting") return `A meeting with ${n.who} waits to be confirmed: ${n.text}`;
-    if (n.kind === "todo") return `Todo: ${n.text}${n.due && n.due < b.day ? ", overdue" : ", due today"}`;
-    if (n.kind === "read") return `Unread mail from ${n.who}, who matters to the user: ${n.text}`;
-    return `${n.who}: ${n.text}`;
-  };
-  const has = (section: string) => b.settings.sections.includes(section);
-  const days = (iso: string) => {
-    const n = Math.floor((Date.now() - Date.parse(iso)) / DAY);
-    return n <= 0 ? "today" : n === 1 ? "yesterday" : `${n} days ago`;
-  };
-  const out: string[] = [];
-  if (has("needs")) {
-    if (b.needs.length) out.push(`Needs the user today (${b.needs.length + b.more} things, the first ${b.needs.length}):`, ...b.needs.map((n) => `- ${line(n)}`));
-    else out.push("Nothing needs the user today: no drafts, meetings or todos wait on them.");
-  }
-  if (has("waiting") && b.waiting.length) out.push("The user wrote to these people and is still waiting for their answer:", ...b.waiting.map((w) => `- ${w.who}, written to ${days(w.sent_at)}, about "${w.subject}"`));
-  if (has("handled") && b.news.length) {
-    out.push("Came in since yesterday and worth knowing:", ...b.news.map((n) => `- ${n.who}${n.asks ? " asks the user, not answered yet" : ""}: ${n.text}`));
-    if (b.newsMore) out.push(`- and ${b.newsMore} more like these`);
-  }
-  if (has("handled") && b.handled.length) out.push(`Also ${b.handled.length} newsletters, notices and updates, sorted without the user.`);
-  return out.join("\n");
-}
-
-// Today's paragraph, from the Brief's own lines: written once its time has
-// come, and again when the window asks because a line it was written from is
-// dealt with. A text that names something the lines do not is written once
-// more, then left out.
-let writing: Promise<string | null> | null = null;
-export function prepareBrief(userId: string, opts: { now?: boolean } = {}): Promise<string | null> {
-  writing ??= (async () => {
-    const { data: profile } = await db.from("profiles").select("working_hours, brief, brief_summary, onboarding").eq("id", userId).maybeSingle();
-    const settings = briefSettings(profile?.brief);
-    if (!settings.summary || !modelConfigured() || profile?.onboarding !== "done") return null;
-    const { day, due } = briefDay(settings, zoneOf(profile));
-    const have = profile?.brief_summary as Summary | null;
-    if (!opts.now && (!due || have?.day === day)) return null;
-    const b = await brief(userId);
-    if (b.summary !== null) return b.summary;
-    const lines = linesFor(b);
-    let text = "";
-    for (let i = 0; i < 2 && !text; i++) {
-      const t = await briefParagraph(lines, TONES[settings.tone]);
-      if (t && supported(t, lines)) text = t;
-    }
-    const keys = [...b.needs.map((n) => n.key), ...(settings.sections.includes("waiting") ? b.waiting.map((w) => w.key) : []), ...(settings.sections.includes("handled") ? b.news.map((n) => n.key) : [])];
-    await db.from("profiles").update({ brief_summary: { day, tone: settings.tone, text, keys, v: LINES_V } }).eq("id", userId);
-    return text || null;
-  })().finally(() => {
-    writing = null;
-  });
-  return writing;
 }

@@ -8,7 +8,7 @@ h1{color:var(--ink);font-size:1.9rem;line-height:1.2;margin:0 0 .75rem}h2{color:
 .plans{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));margin:2rem 0}.plan{border:1px solid var(--line);border-radius:14px;padding:1.25rem}.price{color:var(--ink);font-size:1.5rem;font-weight:650}
 button,.go{display:inline-block;font:inherit;font-weight:600;border:0;border-radius:10px;padding:.6rem 1.1rem;background:var(--wax);color:var(--bg);cursor:pointer;text-decoration:none}button:disabled{opacity:.5;cursor:default}
 form{display:flex;flex-wrap:wrap;gap:.5rem;margin:.75rem 0 0}input{font:inherit;flex:1;min-width:12rem;padding:.55rem .75rem;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);text-transform:uppercase}
-table{width:100%;border-collapse:collapse;font-size:.9rem}td{padding:.45rem .5rem .45rem 0;border-bottom:1px solid var(--line);vertical-align:middle}td:last-child{text-align:right}button.small{padding:.3rem .7rem;font-size:.85rem;margin-left:.5rem}select{font:inherit;padding:.55rem .75rem;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}input[type=number]{text-transform:none;min-width:7rem;flex:0 1 9rem}#made p{display:flex;align-items:center;gap:.5rem}#made code{flex:1}
+table{width:100%;border-collapse:collapse;font-size:.9rem}td{padding:.45rem .5rem .45rem 0;border-bottom:1px solid var(--line);vertical-align:middle}td:last-child{text-align:right}button.small{padding:.3rem .7rem;font-size:.85rem;margin-left:.5rem}select{font:inherit;padding:.55rem .75rem;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}input[type=number]{text-transform:none;min-width:7rem;flex:0 1 9rem}form.make{align-items:flex-end}form.make label{display:flex;flex-direction:column;gap:.25rem;font-size:.8rem;flex:1 1 7rem}form.make input,form.make select{flex:none;min-width:0;width:100%}#made p{display:flex;align-items:center;gap:.5rem}#made code{flex:1}
 code{display:block;padding:.75rem;border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere;color:var(--ink);user-select:all}.small{font-size:.875rem}`;
 
 export function page(title: string, body: string): string {
@@ -115,10 +115,10 @@ export function adminPage(nonce: string): string {
     `<h1>Tabellar+ dashboard</h1><p id="note" role="status"></p>
 <div id="in" hidden>
 <div class="plan"><h2>Make codes</h2><p class="small">One code a friend, good once. They enter it on the front page (the link fills it in), or a Tabellar+ code in Tabellar's model step. A Tabellar++ code takes a server only once it is used.</p>
-<form id="make"><select id="plan" aria-label="Plan"><option value="plus">Tabellar+</option><option value="plusplus">Tabellar++</option></select>
-<input id="dollars" type="number" min="1" max="50" step="0.5" value="1" aria-label="Dollars a month" title="Most it costs you a month, in dollars">
-<input id="months" type="number" min="1" step="1" placeholder="Months (no end)" aria-label="Months">
-<input id="count" type="number" min="1" max="100" value="1" aria-label="How many" title="How many codes">
+<form id="make" class="make"><label>Plan<select id="plan"><option value="plus">Tabellar+</option><option value="plusplus">Tabellar++</option></select></label>
+<label>Most a month, $<input id="dollars" type="number" min="1" max="50" step="0.5" value="1"></label>
+<label>Months<input id="months" type="number" min="1" step="1" placeholder="No end"></label>
+<label>How many<input id="count" type="number" min="1" max="100" value="1"></label>
 <button>Make</button></form>
 <div id="made"></div></div>
 <h2 style="margin-top:2rem">People</h2><table id="people"></table>
