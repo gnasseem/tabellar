@@ -32,16 +32,24 @@ exec 9>/run/tabellar-update.lock
 flock -n 9 || exit 0
 
 git fetch -q origin main
-if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] && [ "$1" != now ]; then exit 0; fi
-git reset -q --hard origin/main
+target=$(git rev-parse origin/main)
+if [ "$(cat /var/lib/tabellar-updated 2>/dev/null)" = "$target" ] && [ "$1" != now ]; then exit 0; fi
+git reset -q --hard "$target"
 echo "Updating to $(git log --oneline -1)"
 
-was=$(docker image inspect -f '{{.Id}}' tabellar-hosted 2>/dev/null || true)
-docker build -q --target hosted -t tabellar-hosted . >/dev/null
+# The service first: a commit whose Tabellar does not build still updates it.
 cd plus
 docker compose up -d --build --remove-orphans
+echo "$target" > /var/lib/tabellar-updated
+cd ..
+
+was=$(docker image inspect -f '{{.Id}}' tabellar-hosted 2>/dev/null || true)
+if ! docker build -q --target hosted -t tabellar-hosted . >/dev/null; then
+  echo "Tabellar did not build at $target; the Tabellar++ servers keep their image."
+  exit 1
+fi
 if [ "$(docker image inspect -f '{{.Id}}' tabellar-hosted)" != "$was" ]; then
   sleep 5
-  docker compose exec -T plus node plus/server.ts update tabellar-hosted
+  cd plus && docker compose exec -T plus node plus/server.ts update tabellar-hosted
 fi
 docker image prune -f >/dev/null
