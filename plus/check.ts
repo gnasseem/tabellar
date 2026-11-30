@@ -269,9 +269,9 @@ export async function check(t: Parts): Promise<void> {
   const plusLink = await (await fetch(`${base}/plus`)).text();
   const plusplusLink = await (await fetch(`${base}/plusplus`)).text();
   delete process.env.PADDLE_CLIENT_TOKEN;
-  ok("with Paddle set up anyone can pay, and each plan has a link that opens its checkout", () => {
+  ok("without Paddle the plans are by invitation; with it anyone can pay, and each plan has a link that opens its checkout", () => {
     assert.deepEqual(pages.map((r) => r.status), [200, 200, 404]);
-    assert.ok(!front.includes("paddle.js") && front.includes(">Soon<"));
+    assert.ok(!front.includes("paddle.js") && !front.includes("<button disabled") && !front.includes("Paddle") && front.includes("by invitation"));
     assert.ok(selling.includes("paddle.js") && selling.includes('data-price="pri_plus"') && selling.includes('data-price="pri_plusplus"'));
     assert.ok(!selling.includes("[data-plan="));
     assert.ok(plusLink.includes(`[data-plan="plus"]`) && plusplusLink.includes(`[data-plan="plusplus"]`));

@@ -7,9 +7,10 @@ Two plans, one service (`server.ts`, `pages.ts`), one Node process with one SQLi
 
 ## Running it
 
-One Linux machine with Docker (a 4 GB Hetzner Cloud server holds the service and about six Tabellar++ servers), and a name whose subdomains all point at it: a wildcard DNS record `*.DOMAIN` and `DOMAIN` itself, or with no domain `1-2-3-4.sslip.io` for the machine at 1.2.3.4. Changing `DOMAIN` later changes every server's address, and passkeys made at the old one stop working.
+One Linux machine with Docker: a DigitalOcean Droplet (Ubuntu 24.04, Basic, 4 GB and 2 CPUs, with your SSH key and Backups on) holds the service and about six Tabellar++ servers. Give it a Cloud Firewall that lets in only 22, 80 and 443 (Docker's published ports go around `ufw`). Then a name whose subdomains all point at it: a wildcard DNS record `*.DOMAIN` and `DOMAIN` itself, or with no domain `1-2-3-4.sslip.io` for the machine at 1.2.3.4. Changing `DOMAIN` later changes every server's address, and passkeys made at the old one stop working.
 
 ```bash
+ssh root@<the Droplet's address>
 curl -fsSL https://get.docker.com | sh
 git clone https://github.com/gnasseem/tabellar && cd tabellar
 docker build --target hosted -t tabellar-hosted .
@@ -27,10 +28,10 @@ docker compose up -d --build
 | `VERCEL_TOKEN`, `VERCEL_TEAM` | a Vercel access token and the team id (`team_...`) whose AI Gateway credit pays. Vercel's Hobby plan is for non-commercial use: free codes only, until the team is on Pro |
 | `OPENROUTER_MANAGEMENT_KEY` | where keys are made without `VERCEL_TOKEN`. A key stays where it was made |
 | `IMAGE` | `tabellar-hosted`; `MAX_SERVERS`, 6 by default |
-| `PADDLE_WEBHOOK_SECRET`, `PADDLE_CLIENT_TOKEN`, `PADDLE_PRICE_PLUS`, `PADDLE_PRICE_PLUSPLUS`, `PADDLE_SANDBOX=1` | payments, with the webhook at `/paddle` and the `subscription.*` events. Once set, anyone can pay, and `PUBLIC_URL/plus` and `PUBLIC_URL/plusplus` open that plan's checkout; without them the plans say Soon and only codes work |
+| `PADDLE_WEBHOOK_SECRET`, `PADDLE_CLIENT_TOKEN`, `PADDLE_PRICE_PLUS`, `PADDLE_PRICE_PLUSPLUS`, `PADDLE_SANDBOX=1` | payments, not used for now. Once set, anyone can pay, with the webhook at `/paddle` and the `subscription.*` events, and `PUBLIC_URL/plus` and `PUBLIC_URL/plusplus` open that plan's checkout. Without them both plans are by invitation: codes from `invite` and `gift` are the only way in |
 | `TELEGRAM_MANAGER`, `TELEGRAM_MANAGER_TOKEN` | the bot that makes Telegram bots in one tap: its username and token, with "Bot management" turned on in BotFather. Its webhook is `/telegram` |
 
-Backups are the machine's (Hetzner's daily backups keep 7). Microsoft's app needs `PUBLIC_URL/oauth/microsoft` as a redirect URI. Tabellar offers Tabellar+ when `PLUS_URL` in `server/config.ts` is set.
+Backups are the Droplet's (Backups, daily, keep 7). Microsoft's app needs `PUBLIC_URL/oauth/microsoft` as a redirect URI. Tabellar offers Tabellar+ when `PLUS_URL` in `server/config.ts` is set.
 
 ## Commands
 

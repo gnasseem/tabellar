@@ -21,15 +21,15 @@ export function checkoutPage(o: { full: boolean; token: string; sandbox: boolean
   const selling = !!o.token;
   const buy = (plan: string, id: string, price: string, closed: boolean) =>
     `<p class="price" data-cost="${price}"></p>` +
-    (selling && price && !closed ? `<button data-price="${price}" data-plan="${id}">Choose ${plan}</button>` : `<button disabled>${closed ? "Full for now" : "Soon"}</button>`);
+    (!selling ? (closed ? `<p class="small">Full for now.</p>` : "") : price && !closed ? `<button data-price="${price}" data-plan="${id}">Choose ${plan}</button>` : `<button disabled>${closed ? "Full for now" : "Soon"}</button>`);
   return page(
     "Tabellar+",
-    `<h1>Tabellar+ and Tabellar++</h1><p>Tabellar is free, and all of it stays free. These are for what needs someone else's computer.</p>
+    `<h1>Tabellar+ and Tabellar++</h1><p>Tabellar is free, and all of it stays free. These are for what needs someone else's computer.${selling ? "" : " For now they are by invitation: a code from us gives you either one."}</p>
 <div class="plans">
 <div class="plan"><h2>Tabellar+</h2><p>Tabellar on your own computer, with the AI included. No API key. Your mail goes from your computer to the model, at companies that keep none of it, and not through us.</p>${buy("Tabellar+", "plus", o.plus, false)}</div>
 <div class="plan"><h2>Tabellar++</h2><p>Everything in Tabellar+, on a server of your own that works with your computer off, opened from any browser with a passkey. For Outlook, iCloud, Fastmail, Yahoo, and Gmail with an app password.</p>${buy("Tabellar++", "plusplus", o.plusplus, o.full)}</div>
 </div>
-<div class="plan"><h2>Have a code?</h2><p>A code from a friend gives you either plan for free.</p>
+<div class="plan"><h2>Have a code?</h2><p>${selling ? "A code from a friend gives you either plan for free." : "Enter it here and your plan starts."}</p>
 <form id="redeem"><input id="gift" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" aria-label="Your code"><button>Use it</button></form><p id="said" class="small" role="status"></p></div>
 <script>
 const form = document.getElementById("redeem"), gift = document.getElementById("gift"), said = document.getElementById("said");
@@ -47,7 +47,7 @@ form.onsubmit = async (e) => {
 };
 </script>
 <p class="small">Tabellar++ keeps your mail on a server we look after, backed up daily for 7 days; your sign-ins there are encrypted. We do not read your mail, but nothing technical would stop whoever looks after that server. When you leave, the server stays 30 days so you can move out, then it is deleted, and its backups within 7 days.</p>
-<p class="small">Monthly, cancel any time. Payments are handled by Paddle. <a href="${SITE}/terms.html">Terms and refunds</a> · <a href="${SITE}/privacy.html">Privacy</a> · <a href="https://github.com/gnasseem/tabellar">Tabellar is open source</a></p>
+<p class="small">${selling ? "Monthly, cancel any time. Payments are handled by Paddle. " : ""}<a href="${SITE}/terms.html">Terms</a> · <a href="${SITE}/privacy.html">Privacy</a> · <a href="https://github.com/gnasseem/tabellar">Tabellar is open source</a></p>
 ${
   selling
     ? `<script src="https://cdn.paddle.com/paddle/v2/paddle.js"></script><script>
