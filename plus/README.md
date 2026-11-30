@@ -21,4 +21,4 @@ PLUS_DB=:memory: MASTER=0123456789012345678901234567890123 PUBLIC_URL=https://pl
 docker build --target hosted -t tabellar-hosted . && docker build --target plus -t tabellar-plus .
 ```
 
-In the running service: `node plus/server.ts invite plus` (or `always`) prints a link without a payment; `list`, `end <id>` and `update <image>` do what they say. Microsoft's app needs `PUBLIC_URL/oauth/microsoft` as a redirect URI. Tabellar offers Tabellar+ when `PLUS_URL` in `server/config.ts` is set.
+In the running service: `node plus/server.ts invite plus` (or `always`) prints a link without a payment. A free code can have its own monthly model limit in dollars and an end in months: `invite plus 1 6` costs at most $1 a month and stops after six months, `invite plus 1` runs until `end <id>`. A Plus code costs only its model use; Always on also costs its Fly server, about $4.50 a month; `list`, `end <id>` and `update <image>` do what they say. Microsoft's app needs `PUBLIC_URL/oauth/microsoft` as a redirect URI. Tabellar offers Tabellar+ when `PLUS_URL` in `server/config.ts` is set.

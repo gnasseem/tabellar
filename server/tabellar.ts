@@ -26,7 +26,7 @@ import { accessSync, constants, existsSync, readFileSync, writeFileSync, mkdtemp
 import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { loadConfig, saveConfig, modelKeyName, accessToken, googleClient, sibling, BUILT_IN_GOOGLE, BUILT_IN_MICROSOFT, HOME, KEYCHAIN, MAC, type Config, type ModelConfig, type Slot, secrets } from "./config.ts";
-import { autostartHere, autostartInstalled, installAutostart, removeAutostart, startInBackground } from "./autostart.ts";
+import { autostartHere, autostartInstalled, installAutostart, removeAutostart, runningInBackground, startInBackground } from "./autostart.ts";
 import { publicUrl } from "./access.ts";
 import { lock, unlock } from "./place.ts";
 import {
@@ -418,6 +418,26 @@ async function autostart() {
   }
 }
 
+// Stops the running Tabellar and starts it again, so it runs the code installed
+// now. Where it starts on its own, it comes back there; otherwise in this terminal.
+async function restart() {
+  if (await running()) {
+    await fetch(`${baseUrl()}/stop`, { method: "POST", headers: { Authorization: `Bearer ${accessToken()}` } });
+    const down = async () => !(await running()) && !(autostartHere() && runningInBackground());
+    for (let i = 0; i < 150 && !(await down()); i++) await new Promise((r) => setTimeout(r, 200));
+    if (!(await down())) throw new Error("Tabellar did not stop. Its log may say why.");
+    console.log("Stopped.");
+  }
+  if (autostartHere() && startInBackground()) {
+    for (let i = 0; i < 100 && !(await running()); i++) await new Promise((r) => setTimeout(r, 200));
+    if (!(await running())) throw new Error(`Tabellar did not start again. Its log: ${MAC ? join(HOME, "server.log") : "journalctl --user -u tabellar"}`);
+    console.log("Tabellar is running again, in the background.");
+    if (MAC && !args.includes("--no-open")) await openWindow();
+    return;
+  }
+  await start(!MAC);
+}
+
 // Runs check.ts against a throwaway data folder, carrying over only the model
 // settings so the planted emails can also go through the real model.
 function check() {
@@ -438,6 +458,7 @@ function check() {
 try {
   if (command === "setup") await setup();
   else if (command === "start" || command === "serve") await start(command === "serve" || !MAC);
+  else if (command === "restart") await restart();
   else if (command === "move") await move();
   else if (command === "open") {
     if (!(await running())) throw new Error("Tabellar is not running. Start it with `tabellar start`.");
@@ -447,7 +468,7 @@ try {
   else if (command === "mcp") await (await import("./mcp.ts")).serveMcp();
   else if (command === "check") check();
   else {
-    console.log("Usage: tabellar <setup|start|serve|open|status|autostart|move|mcp|check>");
+    console.log("Usage: tabellar <setup|start|restart|serve|open|status|autostart|move|mcp|check>");
     process.exitCode = command === "help" ? 0 : 1;
   }
 } catch (e) {

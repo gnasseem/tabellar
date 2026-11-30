@@ -134,9 +134,16 @@ export function installAutostart(): void {
 // Have the login item run Tabellar now. A process of a Terminal window ends with
 // the window; this one does not.
 export function startInBackground(): boolean {
-  if (!MAC) return false;
+  if (!MAC) return spawnSync("systemctl", ["--user", "start", "tabellar.service"], { stdio: "ignore" }).status === 0;
   if (spawnSync("launchctl", ["print", `${DOMAIN}/${LABEL}`], { stdio: "ignore" }).status !== 0) spawnSync("launchctl", ["bootstrap", DOMAIN, PLIST], { stdio: "ignore" });
   return spawnSync("launchctl", ["kickstart", `${DOMAIN}/${LABEL}`], { stdio: "ignore" }).status === 0;
+}
+
+// Whether the login item's (or the unit's) process is still alive, which it can
+// be for a moment after its server has stopped answering.
+export function runningInBackground(): boolean {
+  if (!MAC) return spawnSync("systemctl", ["--user", "is-active", "--quiet", "tabellar.service"]).status === 0;
+  return /^\tstate = running$/m.test(spawnSync("launchctl", ["print", `${DOMAIN}/${LABEL}`], { encoding: "utf8" }).stdout ?? "");
 }
 
 // Unloading the agent stops the server it started, which may be the very

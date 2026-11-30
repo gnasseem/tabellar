@@ -95,5 +95,9 @@ esac
 
 # TABELLAR_INSTALL_ONLY=1 installs without starting, for a script.
 [ -z "${TABELLAR_INSTALL_ONLY:-}" ] || { say "Installed. Start it with: tabellar start"; exit 0; }
+# Run again over an older Tabellar, this updates it: restart stops the running
+# one first, so the new one starts. A version without restart only starts.
+cmd=start
+"$BIN/tabellar" help 2>/dev/null | grep -q restart && cmd=restart
 say "Starting Tabellar. The window opens and setup goes on there."
-if [ -t 1 ] && [ -r /dev/tty ]; then exec "$BIN/tabellar" start < /dev/tty; else exec "$BIN/tabellar" start; fi
+if [ -t 1 ] && [ -r /dev/tty ]; then exec "$BIN/tabellar" "$cmd" < /dev/tty; else exec "$BIN/tabellar" "$cmd"; fi

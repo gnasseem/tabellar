@@ -4,7 +4,9 @@
 // here. Everything it needs is in the environment (plus/README.md).
 //
 //   node plus/server.ts                    the service
-//   node plus/server.ts invite <plan>      a code without paying (plus, always)
+//   node plus/server.ts invite <plan> [dollars] [months]
+//                                          a code without paying (plus, always), with its own
+//                                          monthly limit and, if given, an end
 //   node plus/server.ts end <id>           end a subscription
 //   node plus/server.ts list
 //   node plus/server.ts update <image>     every server to a new image
@@ -17,7 +19,7 @@ import { checkoutPage, page, startPage } from "./pages.ts";
 
 const env = (k: string, fallback = "") => process.env[k] || fallback;
 const DAY = 86_400_000;
-const LIMIT_USD = 2; // of model use a month, each
+const LIMIT_USD = 2; // of model use a month, each paying person
 const KEEP_DAYS = 30; // after a subscription ends, until its server is deleted
 const MAX_SERVERS = Number(env("MAX_SERVERS", "50"));
 const MODELS = { careful: env("MODEL_CAREFUL", "google/gemma-4-31b-it"), fast: env("MODEL_FAST", "google/gemma-4-26b-a4b-it") };
@@ -26,13 +28,15 @@ type Plan = "plus" | "always";
 type Person = {
   id: string; plan: Plan; code_hash: string; status: "active" | "ended"; key_hash: string | null; app: string | null; machine: string | null;
   subscription: string | null; seen_at: string | null; ends_at: string | null; error: string | null; created_at: string;
+  limit_usd: number; free_until: string | null;
 };
 
 const db = new DatabaseSync(env("PLUS_DB", "/data/plus.db"));
 db.exec(`PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;
 CREATE TABLE IF NOT EXISTS people (
   id TEXT PRIMARY KEY, plan TEXT NOT NULL, code_hash TEXT NOT NULL UNIQUE, status TEXT NOT NULL, key_hash TEXT, app TEXT, machine TEXT,
-  subscription TEXT UNIQUE, seen_at TEXT, ends_at TEXT, error TEXT, created_at TEXT NOT NULL
+  subscription TEXT UNIQUE, seen_at TEXT, ends_at TEXT, error TEXT, created_at TEXT NOT NULL,
+  limit_usd REAL NOT NULL DEFAULT ${LIMIT_USD}, free_until TEXT
 )`);
 const one = (where: string, ...v: string[]) => db.prepare(`SELECT * FROM people WHERE ${where}`).get(...v) as Person | undefined;
 const many = (where: string, ...v: string[]) => db.prepare(`SELECT * FROM people WHERE ${where}`).all(...v) as Person[];
@@ -45,10 +49,27 @@ const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 // What a server's own secrets are made from, so none of them is kept.
 const derive = (what: string, id: string) => createHmac("sha256", env("MASTER")).update(`${what}:${id}`).digest("base64url");
 
-function add(plan: Plan, codeHash: string, subscription: string | null = null): Person {
+function add(plan: Plan, codeHash: string, subscription: string | null = null, limit = LIMIT_USD, freeUntil: string | null = null): Person {
   const id = randomBytes(5).toString("hex");
-  db.prepare("INSERT INTO people (id, plan, code_hash, status, subscription, created_at) VALUES (?, ?, ?, 'active', ?, ?)").run(id, plan, codeHash, subscription, new Date().toISOString());
+  db.prepare("INSERT INTO people (id, plan, code_hash, status, subscription, created_at, limit_usd, free_until) VALUES (?, ?, ?, 'active', ?, ?, ?, ?)")
+    .run(id, plan, codeHash, subscription, new Date().toISOString(), limit, freeUntil);
   return one("id = ?", id)!;
+}
+
+// A code given away: its own monthly limit, so a gift costs at most that, and,
+// with months, an end, after which it stops like a cancelled subscription.
+async function invite(plan: string, dollars?: string, months?: string): Promise<{ person: Person; code: string }> {
+  if (plan !== "plus" && plan !== "always") throw new Error("invite plus, or invite always");
+  if (plan === "always" && full()) throw new Error("All servers are taken.");
+  const limit = dollars === undefined ? LIMIT_USD : Number(dollars);
+  if (!(limit >= 0 && limit <= 50)) throw new Error("The monthly limit is in dollars, 0 to 50.");
+  const count = months === undefined ? null : Number(months);
+  if (count !== null && !(Number.isInteger(count) && count > 0)) throw new Error("Months is a whole number above 0.");
+  const until = count === null ? null : new Date(Date.now() + count * 30 * DAY).toISOString();
+  const code = randomBytes(32).toString("base64url");
+  const person = add(plan, hash(code), null, limit, until);
+  if (plan === "always") await makeServer(person.id);
+  return { person, code };
 }
 
 // Swapped by `check`.
@@ -78,10 +99,10 @@ function modelKey(id: string): Promise<string> {
 
 async function newKey(p: Person): Promise<string> {
   if (p.status !== "active") throw new Error("This subscription has ended.");
-  let left = LIMIT_USD;
+  let left = p.limit_usd;
   if (p.key_hash) {
     const old = await openRouter("GET", `/keys/${p.key_hash}`, undefined, [404]);
-    if (old) left = Math.max(0, Math.min(LIMIT_USD, Number(old.data.limit ?? LIMIT_USD) - Number(old.data.usage_monthly ?? 0)));
+    if (old) left = Math.max(0, Math.min(p.limit_usd, Number(old.data.limit ?? p.limit_usd) - Number(old.data.usage_monthly ?? 0)));
     await openRouter("DELETE", `/keys/${p.key_hash}`, undefined, [404]);
   }
   const made = await openRouter("POST", "/keys", { name: `tabellar ${p.id}`, limit: left, limit_reset: "monthly", include_byok_in_limit: true });
@@ -92,7 +113,7 @@ async function newKey(p: Person): Promise<string> {
 // A key made in the middle of a month has the rest of that month's limit; from
 // the first of the next it has the whole.
 async function renewLimits(): Promise<void> {
-  for (const p of many("status = 'active' AND key_hash IS NOT NULL")) await openRouter("PATCH", `/keys/${p.key_hash}`, { limit: LIMIT_USD }, [404]);
+  for (const p of many("status = 'active' AND key_hash IS NOT NULL")) await openRouter("PATCH", `/keys/${p.key_hash}`, { limit: p.limit_usd }, [404]);
 }
 
 // ── Servers ─────────────────────────────────────────────────────────────────
@@ -171,6 +192,7 @@ async function resume(p: Person): Promise<void> {
 }
 
 async function sweep(now = Date.now()): Promise<void> {
+  for (const p of many("status = 'active' AND free_until < ?", new Date(now).toISOString())) await end(p);
   for (const p of many("status = 'active' AND plan = 'always' AND machine IS NULL")) await makeServer(p.id);
   for (const p of many("status = 'ended' AND ends_at < ?", new Date(now).toISOString())) {
     if (p.app) await fly("DELETE", `/apps/${p.app}?force=true`, undefined, [404]);
@@ -337,14 +359,13 @@ const server = createServer(async (req, res) => {
 
 const [command, argument] = process.argv.slice(2);
 if (command === "invite") {
-  if (argument !== "plus" && argument !== "always") throw new Error("invite plus, or invite always");
-  if (argument === "always" && full()) throw new Error("All servers are taken.");
-  const code = randomBytes(32).toString("base64url");
-  const p = add(argument, hash(code));
-  if (p.plan === "always") await makeServer(p.id);
-  console.log(`${p.id}\n${env("PUBLIC_URL")}/start#${code}`);
+  const { person, code } = await invite(argument ?? "", process.argv[4], process.argv[5]);
+  console.log(`${person.id}, up to $${person.limit_usd} a month${person.free_until ? `, until ${person.free_until.slice(0, 10)}` : ""}\n${env("PUBLIC_URL")}/start#${code}`);
 } else if (command === "list") {
-  for (const { id, plan, status, app, ends_at, error } of many("1 = 1")) console.log([id, plan, status, app ?? "", ends_at ?? "", error ?? ""].join("\t"));
+  for (const p of many("1 = 1")) {
+    const paid = p.subscription ? "paid" : `free${p.free_until ? ` until ${p.free_until.slice(0, 10)}` : ""}`;
+    console.log([p.id, p.plan, p.status, `$${p.limit_usd}`, paid, p.app ?? "", p.ends_at ?? "", p.error ?? ""].join("\t"));
+  }
 } else if (command === "end") {
   const p = one("id = ?", argument ?? "");
   if (!p) throw new Error("No such id.");
@@ -352,7 +373,7 @@ if (command === "invite") {
 } else if (command === "update") {
   await updateServers(argument ?? env("IMAGE"));
 } else if (command === "check") {
-  await (await import("./check.ts")).check({ add, byCode, derive, end, expected, hash, makeServer, modelKey, one, paid, resume, server, signed, sweep, updateServers, wire });
+  await (await import("./check.ts")).check({ add, byCode, invite, derive, end, expected, hash, makeServer, modelKey, one, paid, resume, server, signed, sweep, updateServers, wire });
 } else {
   if (env("MASTER").length < 32) throw new Error("MASTER has to be set, at least 32 characters.");
   server.listen(Number(env("PORT", "8080")), () => console.log("Tabellar+ is running."));

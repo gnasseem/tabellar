@@ -178,6 +178,22 @@ export async function check(t: Parts): Promise<void> {
     assert.deepEqual(pages.map((r) => r.status), [200, 200, 404]);
     assert.ok(!front.includes("paddle.js") && front.includes("By invitation for now"));
   });
+  const gift = await t.invite("plus", "0.75", "1");
+  const giftKey = await post("/api/key", { code: gift.code });
+  const giftLimit = [...keys.values()].at(-1)!.limit;
+  await t.sweep(Date.now() + 29 * 86_400_000);
+  const stillOn = t.one("id = ?", gift.person.id).status;
+  await t.sweep(Date.now() + 31 * 86_400_000);
+  const giftAfter = await post("/api/key", { code: gift.code });
+  const wrong = await Promise.allSettled([t.invite("plus", "-1"), t.invite("plus", "1", "0.5"), t.invite("free")]);
+  ok("a free code has its own limit and ends after its months", () => {
+    assert.equal(giftKey.status, 200);
+    assert.equal(giftLimit, 0.75);
+    assert.equal(stillOn, "active");
+    assert.equal(giftAfter.status, 404);
+    assert.ok(![...keys.values()].some((k) => k.limit === 0.75 && !k.disabled));
+    assert.deepEqual(wrong.map((r) => r.status), ["rejected", "rejected", "rejected"]);
+  });
   t.server.close();
   t.server.closeAllConnections();
   console.log(`\n${passed} checks passed.`);
