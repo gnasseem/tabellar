@@ -39,7 +39,7 @@ docker save tabellar-hosted | gzip | ssh root@<the Droplet's address> 'gunzip | 
 | `PADDLE_WEBHOOK_SECRET`, `PADDLE_CLIENT_TOKEN`, `PADDLE_PRICE_PLUS`, `PADDLE_PRICE_PLUSPLUS`, `PADDLE_SANDBOX=1` | payments, not used for now. Once set, anyone can pay, with the webhook at `/paddle` and the `subscription.*` events, and `PUBLIC_URL/plus` and `PUBLIC_URL/plusplus` open that plan's checkout. Without them both plans are by invitation: codes from `invite` and `gift` are the only way in |
 | `TELEGRAM_MANAGER`, `TELEGRAM_MANAGER_TOKEN` | the bot that makes Telegram bots in one tap: its username and token, with "Bot management" turned on in BotFather. Its webhook is `/telegram` |
 
-Backups are the Droplet's (weekly, each kept 4 weeks). Microsoft's app needs `PUBLIC_URL/oauth/microsoft` as a redirect URI. Tabellar offers Tabellar+ when `PLUS_URL` in `server/config.ts` is set.
+Backups are the Droplet's (weekly, each kept 4 weeks). Microsoft's app needs `PUBLIC_URL/oauth/microsoft` as a redirect URI. Tabellar offers Tabellar+ from the service at `PLUS_URL` in `server/config.ts` (this one, unless `TABELLAR_PLUS_URL` says otherwise), and its one-tap Telegram bot only once `TELEGRAM_MANAGER` is set.
 
 ## Commands
 

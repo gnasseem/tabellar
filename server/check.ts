@@ -2877,6 +2877,7 @@ await telegram.disconnect(ansUser);
     let raw = "";
     req.on("data", (d) => (raw += d));
     req.on("end", () => {
+      if (req.url === "/api/models") return res.end(JSON.stringify({ telegram: true }));
       const b = JSON.parse(raw || "{}");
       asked.push({ path: req.url, ...b });
       if (req.url === "/api/telegram/expect") return res.end(JSON.stringify({ link: `https://t.me/newbot/tabellar_setup_bot/${b.username}?name=Tabellar` }));
@@ -2893,8 +2894,8 @@ await telegram.disconnect(ansUser);
   await telegram.telegramState(ansUser);
   await new Promise((r) => setTimeout(r, 2_100));
   const made = await telegram.telegramState(ansUser);
-  ok("with Tabellar+, one tap makes the bot, and it pairs by its code as before", () => {
-    assert.deepEqual([before.oneTap, waiting.making, waiting.bot], [false, true, null]);
+  ok("with a Tabellar+ that has its manager bot, one tap makes the bot, and it pairs by its code as before", () => {
+    assert.deepEqual([before.oneTap, waiting.oneTap, waiting.making, waiting.bot], [false, true, true, null]);
     assert.match(link, /^https:\/\/t\.me\/newbot\/tabellar_setup_bot\/tabellar_[0-9a-f]{10}_bot\?name=Tabellar$/);
     assert.equal(asked[0].claim, asked[1].claim);
     assert.ok(asked[0].claim.length >= 40 && asked.every((a) => a.username === asked[0].username));

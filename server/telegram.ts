@@ -160,6 +160,18 @@ export async function makeBot(userId: string): Promise<{ link: string }> {
   return { link: d.link };
 }
 
+// Whether this Tabellar+ has its manager bot, asked at most once an hour.
+const manager = { yes: false, at: 0, for: "" };
+async function oneTap(): Promise<boolean> {
+  if (!wire.plus) return false;
+  if (manager.for !== wire.plus || Date.now() - manager.at > 3_600_000) {
+    Object.assign(manager, { at: Date.now(), for: wire.plus });
+    const d = (await fetch(`${wire.plus}/api/models`, { signal: AbortSignal.timeout(5_000) }).then((r) => r.json()).catch(() => ({}))) as { telegram?: boolean };
+    manager.yes = d.telegram === true;
+  }
+  return manager.yes;
+}
+
 // Whether the bot was made yet; asked at most every two seconds.
 async function madeYet(userId: string): Promise<void> {
   const m = making;
@@ -177,7 +189,7 @@ async function madeYet(userId: string): Promise<void> {
 export async function telegramState(userId: string) {
   await madeYet(userId).catch((e) => console.error("[telegram] the new bot:", (e as Error).message));
   const s = await state();
-  if (!s || s.user_id !== userId) return { bot: null, oneTap: !!wire.plus, making: making?.userId === userId };
+  if (!s || s.user_id !== userId) return { bot: null, oneTap: await oneTap(), making: making?.userId === userId };
   const code = !s.chat && pairing(s) ? s.code : null;
   if (!s.bot) return { bot: null, reaching: true, error: problem };
   return { bot: s.bot, who: s.chat ? s.who : null, paired: !!s.chat, code, link: `https://t.me/${s.bot}${code ? `?start=${code}` : ""}`, error: s.chat || code ? (problem ?? refused) : null };

@@ -472,7 +472,7 @@ const server = createServer(async (req, res) => {
       if (p.status !== "active") return json(402, { error: "This subscription has ended." });
       return json(200, { ...(await modelKey(p.id)), ...MODELS, ...(given ? { code: given.code } : {}) });
     }
-    if (url.pathname === "/api/models") return json(200, MODELS);
+    if (url.pathname === "/api/models") return json(200, { ...MODELS, telegram: !!env("TELEGRAM_MANAGER") });
     // Caddy asks before it gets a certificate for a name.
     if (url.pathname === "/caddy") {
       const name = url.searchParams.get("domain") ?? "";
