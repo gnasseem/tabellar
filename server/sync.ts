@@ -14,6 +14,7 @@ import { addressesIn, indexMail, ownAddresses, rebuildSenders } from "./senders.
 import type { Account } from "./accounts.ts";
 import { archivedByHand } from "./automations.ts";
 import { markSeen } from "./receipts.ts";
+import { quickOf, tellQuick } from "./codes.ts";
 import { answered, wakeThreads } from "./snooze.ts";
 import { answered as mailboxAnswered } from "./awake.ts";
 
@@ -78,6 +79,7 @@ export async function storeInbox(userId: string, account: Account, rawEmails: Em
   if (!emails.length) return [];
 
   const inserted: string[] = [];
+  const stored: Parameters<typeof tellQuick>[1] = [];
   for (let i = 0; i < emails.length; i += 100) {
     const rows = emails.slice(i, i + 100).map((e) => ({
       user_id: userId,
@@ -105,9 +107,11 @@ export async function storeInbox(userId: string, account: Account, rawEmails: Em
       is_calendar: e.is_calendar,
       calendar_event: e.calendar_event,
       is_receipt: !!e.is_receipt,
+      quick: e.is_receipt ? null : quickOf(e),
     }));
     const { data, error } = await db.from("emails").insert(rows).select("id");
     if (error) throw new Error(error.message);
+    stored.push(...rows);
     inserted.push(...((data ?? []) as { id: string }[]).map((e) => e.id));
   }
 
@@ -115,6 +119,7 @@ export async function storeInbox(userId: string, account: Account, rawEmails: Em
   // what was snoozed in its thread.
   for (const e of emails) if (e.receipt) await markSeen(userId, account, e.receipt, e.received_at).catch((err) => console.error("[sync] read receipt:", (err as Error).message));
   await wakeThreads(userId, emails.filter((e) => !e.is_receipt).map((e) => e.thread_id));
+  await tellQuick(userId, stored).catch((err) => console.error("[sync] codes:", (err as Error).message));
 
   // How often each sender wrote, for the briefing and the assistant.
   const senderMap = new Map<string, { sender: string; subject: string; count: number }>();

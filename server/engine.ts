@@ -144,7 +144,7 @@ export const planNew = serial(async (userId: string): Promise<void> => {
 
   const { data: rows } = await db
     .from("email_processed")
-    .select("id, category, urgency, summary, quick_actions, calendar, extra_labels, emails!inner(id, subject, sender, sender_email, reply_to_email, recipients, cc_recipients, body_text, body_html, snippet, received_at, thread_id, gmail_id, account_id, is_calendar, attachments, label_ids, has_list_unsubscribe, list_id, precedence_header)")
+    .select("id, category, urgency, summary, quick_actions, calendar, extra_labels, emails!inner(id, subject, sender, sender_email, reply_to_email, recipients, cc_recipients, body_text, body_html, snippet, received_at, thread_id, gmail_id, account_id, is_calendar, attachments, label_ids, has_list_unsubscribe, list_id, precedence_header, quick)")
     .eq("user_id", userId)
     .is("engine_at", null)
     .limit(100);
@@ -396,7 +396,8 @@ export const planNew = serial(async (userId: string): Promise<void> => {
     const news = Date.now() - new Date(email.received_at).getTime() < NEWS_MS;
     const worthIt = news && !stopped("notify") && worthNotifying(profile?.notification_level, { vip: prefs.some((r) => r.value === "vip"), needsUser: category === "action-required" || waiting || asked });
     if (replying) notes.push({ email: email.id, sender: from, summary: String(row.summary || email.subject || ""), drafted: false, replying: true });
-    else if (!suspicious && ((news && told.notify) || (worthIt && !told.quiet))) notes.push({ email: email.id, sender: from, summary: String(row.summary || email.subject || ""), drafted });
+    // A code was told about as it arrived (codes.ts).
+    else if (!suspicious && !(email as { quick?: { code?: string } | null }).quick?.code && ((news && told.notify) || (worthIt && !told.quiet))) notes.push({ email: email.id, sender: from, summary: String(row.summary || email.subject || ""), drafted });
   }
 
   if (pass) await endPass(pass);

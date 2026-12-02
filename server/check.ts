@@ -14,6 +14,7 @@ import { MAILBOXES, mail as mailbox, type HeaderRow, type Mail, type Outgoing } 
 import { db } from "./db.ts";
 import { modelConfigured } from "./llm.ts";
 import { CHANNELS } from "./notify.ts";
+import { codeOf, linkOf } from "./codes.ts";
 import { secrets, sibling } from "./config.ts";
 
 CHANNELS.length = 0;
@@ -138,6 +139,33 @@ ok("only discarding a draft reaches a mailbox's drafts, and only with an id kept
   for (const f of ["actions", "agentExecute", "agentLoop", "ai", "answers", "api", "engine", "outbox", "profile", "sync", "newsletters"]) assert.ok(!/\.discardDraft\(/.test(readFileSync(sibling(f), "utf8")), f);
   const calls = readFileSync(sibling("drafts"), "utf8").match(/\.discardDraft\([^)]*\)/g);
   assert.deepEqual(calls, [".discardDraft(account, row.gmail_draft_id)"]);
+});
+
+// ── One-time codes and links ────────────────────────────────────────────────
+console.log("One-time codes and links");
+ok("a one-time code is found where the email gives it, in any of its usual shapes", () => {
+  assert.equal(codeOf("123456 is your Instagram code", ""), "123456");
+  assert.equal(codeOf("Your verification code", "Hi,\n\nUse this code to sign in:\n\n  482 913\n\nIt expires in 10 minutes."), "482913");
+  assert.equal(codeOf("G-604122 is your Google verification code", ""), "604122");
+  assert.equal(codeOf("Sign in to Slack", "Your confirmation code is X7K-2P9. Enter it in your browser."), "X7K-2P9");
+  assert.equal(codeOf("Tu código", "Tu código de verificación es 7731"), "7731");
+  assert.equal(codeOf("Login", "Your one-time password (OTP): 90817265 \u00a9 2026 Bank"), "90817265");
+});
+ok("order numbers, amounts, phones, years, promo codes and mail without a code are not codes", () => {
+  assert.equal(codeOf("Your order 551234 has shipped", "Order #551234 is on its way."), null);
+  assert.equal(codeOf("Use code SAVE20", "Use code SAVE20 for 20% off this weekend."), null);
+  assert.equal(codeOf("Your code", "Call us on +1 555 123 4567 if you need help. \u00a9 2026 Acme"), null);
+  assert.equal(codeOf("Your receipt", "Total: $1,234.00 paid on 12/02/2026 at 10:30."), null);
+  assert.equal(codeOf("Meeting notes", "We met 3 times in 2026 and agreed on 120000 units."), null);
+});
+ok("a link is offered only for what the email is about, and only to the sender's own site", () => {
+  const html = (href: string, words: string) => `<p>Hi</p><a href="${href}">Log in</a><a href="${href}" class="btn">${words}</a>`;
+  assert.deepEqual(linkOf("Sign in to Acme", html("https://app.acme.com/magic?t=1&amp;u=2", "Sign in to Acme"), "no-reply@mail.acme.com"), { url: "https://app.acme.com/magic?t=1&u=2", label: "Sign in" });
+  assert.equal(linkOf("Sign in to Acme", html("https://acme.com.evil.example/login", "Sign in"), "no-reply@acme.com"), null);
+  assert.equal(linkOf("Sign in to Acme", html("http://acme.com/login", "Sign in"), "no-reply@acme.com"), null);
+  assert.equal(linkOf("This week at Acme", html("https://acme.com/login", "Sign in"), "news@acme.com"), null);
+  assert.equal(linkOf("Your package has shipped", html("https://shop.example.co.uk/track/9", "Track your package"), "orders@shop.example.co.uk")?.label, "Track package");
+  assert.equal(linkOf("Reset your password", html("https://id.acme.com/reset?k=1", "Reset password"), "security@acme.com")?.label, "Reset password");
 });
 
 // ── Unsubscribe headers ─────────────────────────────────────────────────────
@@ -2721,7 +2749,7 @@ const tgTold = await tellBrief(ansUser, { at: briefAt });
 await telegram.idle();
 const tgOut = sentFrom(tgFrom);
 const tgHead = tgOut[0].body;
-const cardOf = (word: string) => {
+const cardOf = (word: string): Record<string, any> => {
   const c = tgOut.find((x) => x.body.text.includes(word));
   assert.ok(c, `no card with "${word}"`);
   return { ...c.body, id: c.id };
@@ -2799,6 +2827,20 @@ ok("the same line in another message moves along; a button that is not there doe
   assert.ok(labels(tgGone).every((b) => b === "Undo"));
   assert.match(tgForged!, /changed after you saw it/);
   assert.match(tgOld!, /too old/);
+});
+
+// A one-time code comes with a button that copies it, at any hour, and a
+// sign-in link with one that opens it.
+const tgCodeFrom = outs().length;
+telegram.channel({ title: "Code copied", body: "", code: "482913", who: "Acme" });
+telegram.channel({ title: "Sign in link from Acme", body: "Sign in to Acme", link: { url: "https://app.acme.com/magic", label: "Sign in" }, who: "Acme" });
+await telegram.idle();
+ok("a code goes to Telegram with a button that copies it, a sign-in link with one that opens it", () => {
+  const [code, link] = sentFrom(tgCodeFrom).map((c) => c.body);
+  assert.equal(code.text, "Code from Acme\n482913");
+  assert.deepEqual(code.entities.at(-1), { type: "code", offset: 15, length: 6 });
+  assert.deepEqual(code.reply_markup.inline_keyboard, [[{ text: "Copy code", copy_text: { text: "482913" } }]]);
+  assert.deepEqual(link.reply_markup.inline_keyboard, [[{ text: "Sign in", url: "https://app.acme.com/magic" }]]);
 });
 
 // A draft whose text is too long even alone is not offered for sending.

@@ -33,6 +33,7 @@ const SCHEMA: Record<string, { cols: Record<string, string>; unique?: string[][]
       // Before a meeting (prep.ts): whether to tell, and the events told about.
       notify_meetings: "bool ! =true", meetings_told: "json ! =[]",
       menu_bar: "bool ! =true",
+      copy_codes: "bool ! =true", // a one-time code goes on the clipboard as it arrives (codes.ts)
       // Awake while plugged in, and the last time away, {from, to} (awake.ts).
       keep_awake: "bool ! =false", away: "json",
       // Reply drafts Tabellar makes are also in the mailbox's own Drafts (drafts.ts).
@@ -84,6 +85,8 @@ const SCHEMA: Record<string, { cols: Record<string, string>; unique?: string[][]
       // Sent mail that asked for a read receipt, and when it was read; mail
       // that is such a receipt (receipts.ts).
       receipt_asked: "bool ! =false", seen_at: "time", is_receipt: "bool ! =false",
+      // A one-time code or the one link the email is for (codes.ts).
+      quick: "json",
       resolved_at: "time", created_at: "time ! =now",
     },
     unique: [["user_id", "gmail_id"]],

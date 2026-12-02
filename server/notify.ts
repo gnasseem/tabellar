@@ -48,8 +48,9 @@ export function inQuietHours(profile: Record<string, unknown> | null | undefined
 }
 
 // For a channel that can be answered from: the emails it is about, the Brief it
-// is, or the scheduled_emails row that went out.
-export type Note = { title: string; subtitle?: string; body: string; emails?: string[]; brief?: Brief; sent?: string };
+// is, or the scheduled_emails row that went out. A one-time code or a link
+// (codes.ts) comes with who sent it, to be copied or opened from there.
+export type Note = { title: string; subtitle?: string; body: string; emails?: string[]; brief?: Brief; sent?: string; code?: string; link?: { url: string; label: string }; who?: string };
 
 export type Channel = (n: Note) => void;
 

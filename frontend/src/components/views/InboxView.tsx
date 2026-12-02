@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { QuickChips, type Quick } from "@/components/Quick";
 import Icon from "@/components/Icon";
 import { createClient } from "@/lib/db";
 import { parseSearch } from "@/lib/searchQuery";
@@ -35,6 +36,7 @@ type Email = {
   resolved_at?: string | null;
   is_snoozed?: boolean;
   snooze_until?: string | null;
+  quick?: Quick;
   email_processed: { category: string; summary: string; quick_actions: any[]; extra_labels: string[] | null } | null;
 };
 
@@ -46,7 +48,7 @@ type Group = "priority" | "day" | "sender";
 
 const CHUNK = 300;
 const SELECT =
-  "id, user_id, gmail_id, thread_id, account_id, subject, sender, sender_email, recipients, snippet, received_at, is_read, is_starred, is_archived, is_snoozed, snooze_until, label_ids, has_attachments, has_list_unsubscribe, is_reply, reply_to_email, cc_recipients, attachments, resolved_at, email_processed(*)";
+  "id, user_id, gmail_id, thread_id, account_id, subject, sender, sender_email, recipients, snippet, received_at, is_read, is_starred, is_archived, is_snoozed, snooze_until, label_ids, has_attachments, has_list_unsubscribe, is_reply, reply_to_email, cc_recipients, attachments, resolved_at, quick, email_processed(*)";
 const CATEGORY: Record<string, string> = { important: "Important", "action-required": "Action required", promotions: "Promotions", updates: "Updates" };
 // Priority grouping: what waits on the user, then the user's own labels in
 // the order set in Labels, then mail from people, updates and promotions
@@ -616,6 +618,7 @@ export default function InboxView() {
         </span>
         <span className="hidden min-w-0 items-center gap-2 pr-4 md:flex">
           <b className={`shrink truncate ${filed ? "font-normal text-ink3" : need ? "font-medium text-ink" : "font-normal text-ink"}`}>{e.subject || "(no subject)"}</b>
+          <QuickChips quick={e.quick} at={e.received_at} row />
           {!filed && <span className="mail-sum min-w-0 flex-1 truncate text-ink3">{e.email_processed?.summary || e.snippet}</span>}
         </span>
         <span className={`mail-state truncate text-[12.5px] ${filed ? "filed" : ""} ${need ? "font-medium text-ink" : t.state === "going" ? "font-medium text-wax-ink" : t.state === "held" ? "font-medium text-warn" : t.state === "failed" ? "font-medium text-danger" : t.state === "done" ? "text-ink2" : "text-ink3"}`}>
@@ -912,6 +915,11 @@ function Details({ thread, primary, onOpen, onReply, onArchive }: { thread: Thre
           </div>
           <p className="mt-3 font-semibold leading-snug text-ink">{e.subject || "(no subject)"}</p>
           {e.email_processed?.summary && <p className="mt-1 line-clamp-2 leading-normal text-ink2">{e.email_processed.summary}</p>}
+          {e.quick && (
+            <div className="mt-2.5">
+              <QuickChips quick={e.quick} />
+            </div>
+          )}
           <OutcomeLines outcomes={thread.outcomes} className="mt-2" />
         </header>
         <div className="border-t border-line-soft px-6 pb-6 pt-4">

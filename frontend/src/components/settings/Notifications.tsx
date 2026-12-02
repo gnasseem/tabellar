@@ -51,6 +51,9 @@ export function Notifications({ go }: { go: (section: string) => void }) {
         >
           <Switch label="Quiet outside working hours" on={!!profile.notification_quiet} onChange={(v) => save({ notification_quiet: v })} />
         </Row>
+        <Row name="Copy sign-in codes" text="A one-time code goes on the clipboard the moment it arrives.">
+          <Switch label="Copy sign-in codes" on={profile.copy_codes !== false} onChange={(v) => save({ copy_codes: v })} />
+        </Row>
         <Row name="Show sender and summary">
           <Switch label="Show sender and summary" on={profile.notification_preview !== false} onChange={(v) => save({ notification_preview: v })} />
         </Row>

@@ -1,5 +1,6 @@
 // The menu bar item: the mark with the number of emails that need the user
-// beside it, and a menu to open the window and to pause. macOS only. It is a
+// beside it, and a menu to open the window, copy the last one-time code and
+// pause. macOS only. It is a
 // small JavaScript for Automation script run by osascript, so there is
 // nothing to install or compile.
 //
@@ -10,6 +11,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { db, changes, type Change } from "./db.ts";
 import { needCount } from "./brief.ts";
+import { copy, lastCode } from "./codes.ts";
 
 const SCRIPT = `
 ObjC.import("AppKit");
@@ -47,6 +49,7 @@ function show(s) {
     line.setEnabled(!!action);
   };
   add(s.need ? (s.need === 1 ? "1 email needs you" : s.need + " emails need you") : "Nothing needs you", s.need ? "open:" : "");
+  if (s.code) add("Copy code " + s.code.code + " from " + s.code.who, "copy:");
   menu.addItem($.NSMenuItem.separatorItem);
   add("Open Tabellar", "open:");
   add(s.paused ? "Resume" : "Pause", "pause:");
@@ -59,6 +62,7 @@ ObjC.registerSubclass({
   methods: {
     "open:": { types: ["void", ["id"]], implementation: () => say("open") },
     "pause:": { types: ["void", ["id"]], implementation: () => say("pause") },
+    "copy:": { types: ["void", ["id"]], implementation: () => say("copy") },
     "read:": {
       types: ["void", ["id"]],
       implementation: () => {
@@ -90,6 +94,7 @@ export function startMenuBar(open: () => void): () => void {
   let starts = 0;
   let shown = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let code: string | null = null;
 
   const stop = () => {
     const c = child;
@@ -114,6 +119,7 @@ export function startMenuBar(open: () => void): () => void {
       for (const line of text.split("\n")) {
         if (line === "open") open();
         else if (line === "pause") void togglePause();
+        else if (line === "copy" && code) copy(code);
       }
     });
   };
@@ -130,7 +136,9 @@ export function startMenuBar(open: () => void): () => void {
       return stop();
     }
     if (!child && starts < MAX_STARTS) start();
-    const state = JSON.stringify({ need: await needCount(me.id as string), paused: !!me.engine_paused });
+    const last = await lastCode(me.id as string);
+    code = last?.code ?? null;
+    const state = JSON.stringify({ need: await needCount(me.id as string), paused: !!me.engine_paused, code: last });
     if (!child || state === shown) return;
     shown = state;
     child.stdin!.write(`${state}\n`);

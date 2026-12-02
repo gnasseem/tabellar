@@ -64,6 +64,7 @@ import { autostartInstalled, installAutostart, removeAutostart } from "./autosta
 import { brief, decisions, proofShown } from "./brief.ts";
 import { applyLabel, labelsBySender, labelsForPrompt, suggestLabels, userLabels } from "./labels.ts";
 import { mcpCall } from "./mcpCalls.ts";
+import { canCopy, copy } from "./codes.ts";
 import { runAgentStepParallel, answerPendingQuestion } from "./agentLoop.ts";
 import { executeAgentPlan } from "./agentExecute.ts";
 
@@ -103,6 +104,15 @@ export async function handleApi(req: Request, path: string): Promise<Response> {
     }
 
     const userId = await getUserId(req);
+
+    // ── POST /clipboard: a code onto this Mac's clipboard, for a window whose
+    // browser keeps its own clipboard closed (codes.ts) ─────────────────────
+    if (path === "/clipboard" && req.method === "POST") {
+      const { text } = (await req.json().catch(() => ({}))) as { text?: unknown };
+      if (typeof text !== "string" || !text || text.length > 64 || !canCopy()) return json({ copied: false });
+      copy(text);
+      return json({ copied: true });
+    }
 
     // ── POST /fetch-emails ─────────────────────────────────────────────────
     if (path === "/fetch-emails" && req.method === "POST") {

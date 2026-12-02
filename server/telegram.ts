@@ -469,9 +469,11 @@ async function deliver(n: Note): Promise<void> {
     const s = await state();
     if (!s?.chat) return;
     const me = await profileOf(s.user_id);
-    if (inQuietHours(me)) return;
+    // A code or a link was asked for a moment ago: it comes at any hour.
+    if (inQuietHours(me) && !n.code && !n.link) return;
     try {
       return await inTurn(async () => {
+        if (n.code || n.link) return void (await call(s, "sendMessage", { chat_id: s.chat, ...quickMessage(n, me) }));
         const now = await state();
         const m = now?.chat ? await messageOf(now, n, me) : null;
         if (now && m) await post(now, m);
@@ -486,6 +488,22 @@ async function deliver(n: Note): Promise<void> {
       await new Promise((r) => setTimeout(r, Math.max(again, (wait ?? 0) * 1000)));
     }
   }
+}
+
+// A one-time code with a button that copies it, or a link with a button that
+// opens it. Without previews the code is a spoiler, hidden until tapped.
+function quickMessage(n: Note, me: Row | null): Row {
+  const hide = me?.notification_preview === false;
+  const head = n.code ? `Code from ${hide ? "a sender" : (n.who ?? "a sender")}` : `${n.link!.label} link from ${hide ? "a sender" : (n.who ?? "a sender")}`;
+  const entities: Row[] = [{ type: "bold", offset: 0, length: head.length }];
+  let text = head;
+  if (n.code) {
+    text += "\n";
+    entities.push({ type: hide ? "spoiler" : "code", offset: text.length, length: n.code.length });
+    text += n.code;
+  } else if (!hide && n.body) text += `\n${clip(n.body, 300)}`;
+  const button = n.code ? { text: "Copy code", copy_text: { text: n.code } } : { text: n.link!.label, url: n.link!.url };
+  return { text, entities, link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: [[button]] } };
 }
 
 let queue: Promise<void> = Promise.resolve();

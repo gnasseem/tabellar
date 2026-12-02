@@ -4,8 +4,9 @@ import { useApp } from "./AppShell";
 
 export type ToastItem = {
   id: string;
-  type: "success" | "error" | "info";
+  type: "success" | "error" | "info" | "copied";
   message: string;
+  code?: string; // for "copied": the code, set before the message
   action?: { label: string; onClick: () => unknown };
   duration?: number;
 };
@@ -31,14 +32,24 @@ function SingleToast({ toast, onRemove }: { toast: ToastItem; onRemove: () => vo
   }, []);
 
   const failed = toast.type === "error";
+  const copied = toast.type === "copied" && !!toast.code;
 
   return (
     <div
       role={failed ? "alert" : "status"}
-      className="pointer-events-auto relative flex min-h-9 max-w-full items-center gap-2.5 overflow-hidden rounded-[9px] bg-ink pl-3 pr-1 text-[13px] text-canvas shadow-pop"
+      className="toast-in pointer-events-auto relative flex min-h-9 max-w-full items-center gap-2.5 overflow-hidden rounded-[9px] bg-ink pl-3 pr-1 text-[13px] text-canvas shadow-pop"
     >
       {failed && <Icon name="error" size={15} style={{ color: DANGER_ON_INK }} />}
-      <span className="min-w-0 py-2 leading-snug">{toast.message}</span>
+      {copied && (
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden className="flex-none">
+          <circle cx="8" cy="8" r="7.25" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.5" />
+          <path className="tick-draw" pathLength={1} d="M4.75 8.25l2.25 2.25 4.25-4.75" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      )}
+      <span className="min-w-0 py-2 leading-snug">
+        {copied && <b className="code-set mr-1.5 inline-block font-mono font-semibold">{toast.code}</b>}
+        {toast.message}
+      </span>
       {toast.action && (
         <>
           <span className="flex-none text-xs text-canvas/60">{Math.ceil(timeLeft / 1000)}s</span>

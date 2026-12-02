@@ -28,7 +28,12 @@ type TableName =
 
 export type LiveChangeCounters = Record<TableName, number>;
 
-export function useLiveUpdates(userId: string) {
+// A one-time code that just arrived (server/codes.ts), within this long.
+const CODE_FRESH_MS = 15 * 60_000;
+
+export function useLiveUpdates(userId: string, onCode?: (code: string) => void) {
+  const onCodeRef = useRef(onCode);
+  onCodeRef.current = onCode;
   const supabase = createClient();
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
 
@@ -89,7 +94,11 @@ export function useLiveUpdates(userId: string) {
       channel.on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "emails", filter: `user_id=eq.${userId}` },
-        () => bumpTable("emails"),
+        (payload: { new?: { quick?: { code?: string } | null; is_read?: boolean; received_at?: string } }) => {
+          bumpTable("emails");
+          const e = payload?.new;
+          if (e?.quick?.code && !e.is_read && Date.now() - new Date(e.received_at ?? 0).getTime() < CODE_FRESH_MS) onCodeRef.current?.(e.quick.code);
+        },
       );
       channel.on(
         "postgres_changes",

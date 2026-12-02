@@ -16,6 +16,8 @@ import ShortcutsHelp from "./ShortcutsHelp";
 import { GO_TO_VIEWS, isTypingTarget } from "@/lib/shortcuts";
 import type { User } from "@/lib/db";
 import { createClient } from "@/lib/db";
+import { host } from "@/lib/host";
+import { toClipboard } from "./Quick";
 import { useLiveUpdates, type LiveChangeCounters } from "@/lib/useLiveUpdates";
 import { useOverview, type Overview } from "@/lib/outcomes";
 import { useAccounts, type Accounts } from "@/lib/accounts";
@@ -56,6 +58,7 @@ type Profile = {
   autopilot_known_only?: boolean | null;
   notification_level?: string | null;
   notification_preview?: boolean | null;
+  copy_codes?: boolean | null;
   notification_quiet?: boolean | null;
   notify_meetings?: boolean | null;
   mailbox_drafts?: boolean | null;
@@ -81,7 +84,7 @@ export type AppContextType = {
   addToast: (
     type: ToastItem["type"],
     message: string,
-    options?: { action?: ToastItem["action"]; duration?: number },
+    options?: { action?: ToastItem["action"]; duration?: number; code?: string },
   ) => void;
   // Keep a change Z can take back, for ten minutes. A toast with Undo does it itself.
   pushUndo: (label: string, undo: () => unknown) => void;
@@ -237,10 +240,24 @@ export default function AppShell({
     | ((
         type: ToastItem["type"],
         msg: string,
-        options?: { action?: ToastItem["action"]; duration?: number },
+        options?: { action?: ToastItem["action"]; duration?: number; code?: string },
       ) => void)
     | null
   >(null);
+  const profileRef = useRef(profileState);
+  profileRef.current = profileState;
+
+  // A one-time code came in. A Tabellar on this Mac has put it on the
+  // clipboard already (server/codes.ts); one elsewhere leaves it to the window.
+  const onCode = useCallback((code: string) => {
+    const toast = addToastRef.current;
+    if (!toast) return;
+    const copied = () => toast("copied", "copied to your clipboard", { code });
+    const offer = () => toast("info", `Code ${code}`, { duration: 15_000, action: { label: "Copy", onClick: () => toClipboard(code).then(copied, () => {}) } });
+    if (profileRef.current?.copy_codes === false) return offer();
+    if (host.mac && !host.headless && !host.hosted) return copied();
+    toClipboard(code).then(copied, offer);
+  }, []);
 
   // View data cache (in-memory, survives view switches but not page reloads)
   const viewCacheRef = useRef<Record<string, ViewCacheEntry>>({});
@@ -262,7 +279,7 @@ export default function AppShell({
   }, []);
 
   // Centralized live updates (realtime + background sync + visibility refresh)
-  const { changeCounters: liveChanges } = useLiveUpdates(user.id);
+  const { changeCounters: liveChanges } = useLiveUpdates(user.id, onCode);
 
   // Background prefetch of common view data after initial load
   const prefetchDone = useRef(false);
@@ -333,7 +350,7 @@ export default function AppShell({
     (
       type: ToastItem["type"],
       message: string,
-      options?: { action?: ToastItem["action"]; duration?: number },
+      options?: { action?: ToastItem["action"]; duration?: number; code?: string },
     ) => {
       const id = Math.random().toString(36).slice(2);
       toastCount.current++;
@@ -344,7 +361,7 @@ export default function AppShell({
         keepUndo(id, message, run, options?.duration ?? UNDO_MS);
         action = { label: action.label, onClick: () => ((undos.current = undos.current.filter((u) => u.id !== id)), run()) };
       }
-      setToasts((prev) => [...prev, { id, type, message, action, duration: options?.duration }]);
+      setToasts((prev) => [...prev, { id, type, message, action, duration: options?.duration, code: options?.code }]);
     },
     [keepUndo],
   );

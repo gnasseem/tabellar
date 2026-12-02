@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { QuickChips } from "@/components/Quick";
 import Icon from "@/components/Icon";
 import { createClient } from "@/lib/db";
 import { api, setMailState, type Outcome } from "@/lib/outcomes";
@@ -33,7 +34,7 @@ const CATEGORIES: [string, string][] = [
 ];
 
 const MESSAGE_FIELDS =
-  "id, gmail_id, thread_id, account_id, subject, sender, sender_email, recipients, cc_recipients, received_at, body_html, body_text, snippet, label_ids, has_attachments, attachments, reply_to_email";
+  "id, gmail_id, thread_id, account_id, subject, sender, sender_email, recipients, cc_recipients, received_at, body_html, body_text, snippet, label_ids, has_attachments, attachments, reply_to_email, quick";
 
 // A caution about the sender or its links, on one line; the reasons open below it.
 function SuspicionBanner({ verdict }: { verdict: SuspicionVerdict }) {
@@ -533,6 +534,11 @@ export default function EmailDetail({ email, onBack, onArchive, onReply, onMarkU
                       </p>
                     )}
                     {!me && <SuspicionBanner verdict={assessSuspicion(m)} />}
+                    {!me && m.quick && (
+                      <div className="mt-3">
+                        <QuickChips quick={m.quick} noLink={assessSuspicion(m).level !== "none"} />
+                      </div>
+                    )}
                     <div className="mt-4">
                       <EmailBody email={m} />
                     </div>
