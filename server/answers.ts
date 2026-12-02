@@ -405,9 +405,12 @@ async function wait(userId: string, id: string): Promise<Line | null> {
   // A suggestion gets a row of its own, so what is said about it stays.
   const mark = async (words: string, fields: Row): Promise<Done> => {
     const { data: had } = await db.from("follow_up_reminders").select("*").eq("user_id", userId).eq("thread_id", f.thread_id).maybeSingle();
-    const { error } = await db
+    // A reminder Ask set for a person has no email to point at.
+    const { error } = had
+      ? await db.from("follow_up_reminders").update(fields).eq("id", had.id)
+      : await db
       .from("follow_up_reminders")
-      .upsert({ user_id: userId, email_id: f.email_id, thread_id: f.thread_id, recipient_email: f.recipient_email, recipient_name: f.recipient_name, subject: f.subject, remind_at: had?.remind_at ?? new Date().toISOString(), created_at: f.reminder_id ? had!.created_at : new Date().toISOString(), ...fields }, { onConflict: "user_id,thread_id" });
+      .upsert({ user_id: userId, email_id: f.email_id || null, thread_id: f.thread_id, recipient_email: f.recipient_email, recipient_name: f.recipient_name, subject: f.subject, remind_at: had?.remind_at ?? new Date().toISOString(), created_at: f.reminder_id ? had!.created_at : new Date().toISOString(), ...fields }, { onConflict: "user_id,thread_id" });
     if (error) throw new Error(error.message);
     return {
       said: words,
@@ -418,27 +421,29 @@ async function wait(userId: string, id: string): Promise<Line | null> {
     };
   };
   const nudge = async (): Promise<Done> => {
-    const { data: e } = await db.from("emails").select("account_id, body_text, sender_email").eq("id", f.email_id).eq("user_id", userId).maybeSingle();
+    // A reminder Ask set for a person has no email: the nudge is a new one.
+    const { data: e } = f.email_id ? await db.from("emails").select("account_id, body_text, sender_email").eq("id", f.email_id).eq("user_id", userId).maybeSingle() : { data: null };
     const account = (await accountById(userId, e?.account_id as string | null)) ?? (await defaultAccount(userId));
-    if (!e || !account) throw said("That email is no longer in Tabellar");
+    if ((f.email_id && !e) || !account) throw said("That email is no longer in Tabellar");
     const days = Math.floor((Date.now() - new Date(f.sent_at).getTime()) / DAY);
     const { text: body, from: writtenFrom } = await writeTo(userId, {
       to: `${f.recipient_name} <${f.recipient_email}>`,
       subject: f.subject,
       intent: `I sent this ${days ? `${days} day${days === 1 ? "" : "s"} ago` : "earlier today"} and have had no answer. Write a short, friendly follow-up that asks again${f.asked ? `: ${f.asked}` : "."}`,
-      replyTo: { subject: f.subject, body: String(e.body_text || f.asked) },
+      replyTo: e ? { subject: f.subject, body: String(e.body_text || f.asked) } : undefined,
     });
     if (!body.trim()) throw said("No follow-up could be written", 502);
-    const { data: rows } = await db.from("draft_emails").select("id").eq("user_id", userId).eq("email_id", f.email_id);
+    const drafts = () => (f.email_id ? db.from("draft_emails").select("id").eq("user_id", userId).eq("email_id", f.email_id) : db.from("draft_emails").select("id").eq("user_id", userId).is("email_id", null));
+    const { data: rows } = await drafts();
     const had = new Set((rows ?? []).map((r) => String(r.id)));
-    const from = addressesOf(account).find((s) => s.address === String(e.sender_email ?? "").toLowerCase())?.address ?? defaultFrom(account);
+    const from = addressesOf(account).find((s) => s.address === String(e?.sender_email ?? "").toLowerCase())?.address ?? defaultFrom(account);
     const outcome = await act(
       userId,
-      { kind: "draft", emailId: f.email_id, summary: `Draft a follow-up to ${f.recipient_name}`, detail: { to: [f.recipient_email], subject: /^re:/i.test(f.subject) ? f.subject : `Re: ${f.subject}`, body, writtenFrom, accountId: account.id, from } },
+      { kind: "draft", emailId: f.email_id || null, summary: `Draft a follow-up to ${f.recipient_name}`, detail: { to: [f.recipient_email], subject: !e || /^re:/i.test(f.subject) ? f.subject : `Re: ${f.subject}`, body, writtenFrom, accountId: account.id, from } },
       { ...(await engineSettings(userId)), source: "assistant" },
     );
     if (outcome !== "done") throw said((await engineSettings(userId)).paused ? "Tabellar is paused" : "The follow-up could not be kept");
-    const { data: now } = await db.from("draft_emails").select("id").eq("user_id", userId).eq("email_id", f.email_id);
+    const { data: now } = await drafts();
     const made = (now ?? []).map((r) => String(r.id)).filter((x) => !had.has(x));
     return { said: "Follow-up drafted", next: made.length ? `draft:${made[0]}` : undefined, undo: () => discardDrafts(userId, made) };
   };

@@ -100,12 +100,35 @@ export const chatLocal = (baseUrl: string, model: string, req: ChatRequest, sign
 
 // ── OpenAI-compatible (OpenAI, OpenRouter, Groq, Cerebras, ...) ─────────────
 
+// A message as every OpenAI-compatible endpoint takes it. An assistant turn
+// is passed back as the endpoint sent it, with fields some gateways answer
+// with null (reasoning, refusal) and reject when they come back; a tool call
+// without arguments comes as "null", which they reject too.
+function wireMessage(m: ChatMessage): Record<string, unknown> {
+  const out: Record<string, unknown> = { role: m.role, content: m.content ?? "" };
+  if (m.name) out.name = m.name;
+  if (m.tool_call_id) out.tool_call_id = m.tool_call_id;
+  if (m.tool_calls?.length) {
+    out.tool_calls = m.tool_calls.map((tc) => {
+      const raw = tc.function?.arguments as unknown;
+      let args: unknown = raw;
+      try {
+        args = typeof raw === "string" ? JSON.parse(raw || "{}") : raw;
+      } catch {
+        args = {};
+      }
+      return { id: tc.id, type: "function", function: { name: tc.function.name, arguments: JSON.stringify(args && typeof args === "object" ? args : {}) } };
+    });
+  }
+  return out;
+}
+
 async function openai({ baseUrl, model, provider }: ModelConfig, key: string, req: ChatRequest, signal?: AbortSignal): Promise<Response> {
   const plus = provider === "plus";
   const openRouter = baseUrl.includes("openrouter.ai");
   const body: Record<string, unknown> = {
     model,
-    messages: req.messages.map(({ _anthropic, ...m }) => m),
+    messages: req.messages.map(wireMessage),
     temperature: req.temperature,
     // Reasoning models spend part of this on thinking, so leave room for the answer.
     max_tokens: Math.max(req.max_tokens ?? 0, 4096),

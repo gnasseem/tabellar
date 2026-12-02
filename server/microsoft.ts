@@ -18,7 +18,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { BUILT_IN_MICROSOFT, loadConfig, secrets, signIns } from "./config.ts";
 import { calendarHeaders, type CalendarEvent } from "./rules.ts";
 import { htmlToText } from "./mime.ts";
-import type { Box, CalEvent, Calendar, EmailData, HeaderRow, LabelChange, LinkedEvent, Mail, NewEvent, Outgoing, Sent } from "./providers.ts";
+import type { Box, CalEvent, Calendar, EmailData, HeaderRow, LabelChange, LinkedEvent, Mail, NewEvent, Outgoing, Sent, Theirs } from "./providers.ts";
 import { isReceipt, receiptOf } from "./receipts.ts";
 
 const LOGIN = "https://login.microsoftonline.com/common/oauth2/v2.0";
@@ -161,6 +161,18 @@ const who = (w: Who | undefined) => {
 };
 const whoList = (l: Who[] | undefined) => (l ?? []).map(who).filter(Boolean).join(", ");
 const recipients = (list: string[] | undefined) => (list ?? []).map((s) => ({ emailAddress: { address: (s.match(/<([^>]+)>/)?.[1] ?? s).trim() } }));
+// A zone's name when it is one this process knows; Outlook may give the
+// Windows name ("Pacific Standard Time"), which is no use here.
+function ianaZone(name: string): string | null {
+  if (!name) return null;
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: name });
+    return name;
+  } catch {
+    return null;
+  }
+}
+
 const utc = (t: { dateTime?: string } | undefined) => (t?.dateTime ? new Date(`${t.dateTime.replace(/\.\d+$/, "")}Z`).toISOString() : null);
 
 const STATE = "id,isRead,flag,categories,parentFolderId";
@@ -391,6 +403,18 @@ const view = (a: Box, from: Date, to: Date, max: number) =>
 const outlookCalendar: Calendar = {
   async busy(a, from, to) {
     return (await view(a, from, to, 500)).filter((e) => !e.isCancelled && e.showAs !== "free").map((e) => ({ start: utc(e.start)!, end: utc(e.end)! }));
+  },
+  async theirs(a, people, from, to) {
+    const out = new Map<string, Theirs>();
+    if (!people.length) return out;
+    const at = (d: Date) => ({ dateTime: d.toISOString().slice(0, 19), timeZone: "UTC" });
+    const data = await graph(a, "/me/calendar/getSchedule", { method: "POST", body: JSON.stringify({ schedules: people, startTime: at(from), endTime: at(to), availabilityViewInterval: 30 }) });
+    for (const s of (data?.value ?? []) as any[]) {
+      if (s.error || !s.scheduleId) continue;
+      const busy = ((s.scheduleItems ?? []) as any[]).filter((i) => i.status !== "free").map((i) => ({ start: utc(i.start)!, end: utc(i.end)! }));
+      out.set(String(s.scheduleId).toLowerCase(), { busy, zone: ianaZone(String(s.workingHours?.timeZone?.name ?? "")) });
+    }
+    return out;
   },
   async events(a, from, to, max) {
     return (await view(a, from, to, max))

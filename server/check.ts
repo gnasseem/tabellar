@@ -1196,6 +1196,30 @@ ok("Follow-ups: a reminder ends when the user writes in its thread again, and a 
   assert.equal(jo?.status, "nudged");
   assert.ok(!listed.some((x) => ["elsewhere", "ivy-old", "ivy-new", "nudged"].includes(x.thread_id)));
 });
+await sentMail("kit-old", "Kit <kit@uni.example>", "Could you sign the form?", true, 6);
+await sentMail("kit-new", "Kit <kit@uni.example>", "Did you get a chance to sign it?", true, 3);
+const kitBefore = (await fu.followupList(ruleUser)).filter((x) => x.recipient_email === "kit@uni.example").map((x) => x.thread_id);
+const { options: fuOptions, answer: fuAnswer } = await import("./answers.ts");
+const dropIt = async (key: string) => fuAnswer(ruleUser, `wait:${key}`, (await fuOptions(ruleUser, `wait:${key}`))!.options.find((o) => o.label === "Drop")!.pick);
+await dropIt("s:kit-new");
+const kitAfter = (await fu.followupList(ruleUser)).filter((x) => x.recipient_email === "kit@uni.example");
+// One set in Ask, for a person and no email.
+const { data: luRow } = await db.from("follow_up_reminders").insert({ user_id: ruleUser, email_id: null, thread_id: "ask-made", recipient_email: "lu@uni.example", subject: "Follow up on the grant", remind_at: ago(1), created_at: ago(3) }).select("id").single();
+const luListed = (await fu.followupList(ruleUser)).some((x) => x.reminder_id === luRow!.id);
+await dropIt(luRow!.id);
+const luDropped = (await db.from("follow_up_reminders").select("status").eq("id", luRow!.id).single()).data!.status;
+const { data: moRow } = await db.from("follow_up_reminders").insert({ user_id: ruleUser, email_id: null, thread_id: "ask-made-2", recipient_email: "mo@uni.example", subject: "Follow up on the room", remind_at: ago(1), created_at: ago(3) }).select("id").single();
+await sentMail("mo-since", "Mo <mo@uni.example>", "Any news on the room?", true, 1);
+const moListed = (await fu.followupList(ruleUser)).some((x) => x.reminder_id === moRow!.id);
+ok("Follow-ups: only the newest email to a person counts, so dropping it never brings up an older one", () => {
+  assert.deepEqual(kitBefore, ["kit-new"]);
+  assert.deepEqual(kitAfter, []);
+});
+ok("Follow-ups: a reminder Ask set for a person without an email can be dropped, and ends once they are written to again", () => {
+  assert.equal(luListed, true);
+  assert.equal(luDropped, "dismissed");
+  assert.equal(moListed, false);
+});
 
 // The same failures through the configured model: what it says is printed,
 // and what code allows of it is checked.
@@ -2579,7 +2603,7 @@ secrets.delete = (ref) => void tgKept.delete(ref);
   });
   tgKept.delete("sign-ins");
 }
-type TgCall = { method: string; body: Record<string, any> };
+type TgCall = { method: string; body: Record<string, any>; id: number };
 const tgCalls: TgCall[] = [];
 let tgUpdates: Record<string, any>[] = [];
 let tgUpdateId = 100;
@@ -2601,8 +2625,9 @@ const fakeTelegram = httpServer((req, res) => {
       return reply(200, { result: tgUpdates.filter((u) => u.update_id >= body.offset) });
     }
     if (method === "sendMessage" && tgDown-- > 0) return void req.socket.destroy();
-    tgCalls.push({ method, body });
-    reply(200, { result: method === "getMe" ? { id: 123456789, username: "iris_mail_bot" } : method === "sendMessage" ? { message_id: ++tgMessageId } : true });
+    const id = method === "sendMessage" ? ++tgMessageId : 0;
+    tgCalls.push({ method, body, id });
+    reply(200, { result: method === "getMe" ? { id: 123456789, username: "iris_mail_bot" } : method === "sendMessage" ? { message_id: id } : true });
   });
 });
 await new Promise<void>((r) => fakeTelegram.listen(0, "127.0.0.1", r));
@@ -2637,6 +2662,8 @@ const tgPress = async (message_id: number, data: string, from = IRIS) => {
   return outs("answerCallbackQuery").find((c) => c.body.callback_query_id === id)?.body.text as string | undefined;
 };
 const quietNow = async () => new Promise((r) => setTimeout(r, 150));
+// What was sent from the nth message on.
+const sentFrom = (n: number) => tgCalls.filter((c) => c.method === "sendMessage").slice(n);
 
 await db.from("draft_emails").delete().eq("user_id", ansUser);
 await db.from("action_log").update({ status: "dismissed" }).eq("user_id", ansUser).eq("status", "proposed");
@@ -2689,86 +2716,100 @@ const todayIs = new Date();
 const briefAt = new Date(Math.max(Date.UTC(todayIs.getUTCFullYear(), todayIs.getUTCMonth(), todayIs.getUTCDate(), 9), 0));
 await db.from("profiles").update({ brief_told: null }).eq("id", ansUser);
 tgDown = 1;
+const tgFrom = outs().length;
 const tgTold = await tellBrief(ansUser, { at: briefAt });
 await telegram.idle();
-const tgBrief = last();
-const tgBriefId = tgMessageId;
-const tgLines = ["1", "2", "3"].map((n) => tgBrief.text.split("\n").find((l: string) => l.startsWith(`${n}. `)));
-const nOf = (word: string) => String(tgLines.findIndex((l) => l?.includes(word)) + 1);
-const [nAsk, nLong, nTodo] = [nOf("Thursday"), nOf("Send the reply"), nOf("deposit")];
-ok("the Brief goes out in one message, each line with its answers, once the network is back", () => {
+const tgOut = sentFrom(tgFrom);
+const tgHead = tgOut[0].body;
+const cardOf = (word: string) => {
+  const c = tgOut.find((x) => x.body.text.includes(word));
+  assert.ok(c, `no card with "${word}"`);
+  return { ...c.body, id: c.id };
+};
+const [tgAskCard, tgLongCard, tgTodoCard] = [cardOf("Thursday"), cardOf("Figures"), cardOf("deposit")];
+const labels = (m: Record<string, any>) => buttons(m).map((b) => b.text);
+ok("the Brief goes out as one message and a card per decision with its own answers, once the network is back; only the first rings", () => {
   assert.equal(tgTold, true);
-  assert.equal(outs().length, 2);
-  assert.match(tgBrief.text, /^3 decisions wait for you\n/);
-  assert.deepEqual(buttons(tgBrief).map((b) => b.text).sort(), [`${nAsk} Discard`, `${nAsk} No`, `${nAsk} Yes`, `${nLong} Discard`, `${nLong} Read`, `${nTodo} Done`, `${nTodo} Next week`, `${nTodo} Tomorrow`].sort());
-  for (const b of buttons(tgBrief)) assert.ok(Buffer.byteLength(b.callback_data) <= 64, b.callback_data);
+  assert.equal(tgOut.length, 4);
+  assert.match(tgHead.text, /^3 decisions wait for you/);
+  assert.deepEqual(labels(tgHead), []);
+  assert.deepEqual(labels(tgAskCard), ["Send: Yes", "Send: No", "Discard"]);
+  assert.deepEqual(labels(tgLongCard), ["Show the whole reply", "Discard"]);
+  assert.deepEqual(labels(tgTodoCard), ["Mark done", "Move to tomorrow", "Move to next week"]);
+  assert.equal(tgHead.disable_notification, undefined);
+  for (const c of tgOut.slice(1)) assert.equal(c.body.disable_notification, true);
+  for (const c of tgOut) for (const b of buttons(c.body)) assert.ok(Buffer.byteLength(b.callback_data) <= 64, b.callback_data);
 });
-ok("a line shows the summary and the text its answers send, as it is; a longer text has Read instead of Send", () => {
-  assert.match(tgBrief.text, /Asks to meet on Thursday at 3\./);
-  assert.match(tgBrief.text, /To ann@client\.example: Hi Ann, Yes: Thursday at 3 works for me\. No: I can't make Thursday\. Best, Iris/);
-  assert.ok(!tgBrief.text.includes("second sheet"));
-  assert.ok(tgBrief.text.includes("Pay the deposit <b>now</b>"));
-  assert.equal(tgBrief.parse_mode, undefined);
-  assert.equal(tgBrief.link_preview_options.is_disabled, true);
-  for (const e of tgBrief.entities) assert.ok(e.offset >= 0 && e.length > 0 && e.offset + e.length <= tgBrief.text.length);
-  const bold = tgBrief.entities.filter((e: { type: string }) => e.type === "bold").map((e: { offset: number; length: number }) => tgBrief.text.slice(e.offset, e.offset + e.length));
+ok("a card shows who, the summary, the decision and the text its answers send, as it is; a longer text has Show instead of Send", () => {
+  assert.match(tgAskCard.text, /^Ann Lee\nAsks to meet on Thursday at 3\.\nSend the reply Tabellar wrote\?\n/);
+  assert.match(tgAskCard.text, /To ann@client\.example: Hi Ann, Yes: Thursday at 3 works for me\. No: I can't make Thursday\. Best, Iris/);
+  assert.ok(!tgLongCard.text.includes("second sheet"));
+  assert.ok(tgTodoCard.text.includes("Pay the deposit <b>now</b>"));
+  const bold: string[] = [];
+  for (const { body: m } of tgOut) {
+    assert.equal(m.parse_mode, undefined);
+    assert.equal(m.link_preview_options.is_disabled, true);
+    for (const e of m.entities) assert.ok(e.offset >= 0 && e.length > 0 && e.offset + e.length <= m.text.length);
+    for (const e of m.entities.filter((e: { type: string }) => e.type === "bold")) bold.push(m.text.slice(e.offset, e.offset + e.length));
+  }
   assert.deepEqual([...new Set(bold)], ["3 decisions wait for you", "Ann Lee"]);
 });
 
 // One press, once.
-const tgYes = buttonOf(tgBrief, `${nAsk} Yes`).callback_data;
+const tgYes = buttonOf(tgAskCard, "Send: Yes").callback_data;
 const tgSentBefore = sent.length;
-const tgSaid = await tgPress(tgBriefId, tgYes);
-const tgSaidAgain = await tgPress(tgBriefId, tgYes);
+const tgSaid = await tgPress(tgAskCard.id, tgYes);
+const tgSaidAgain = await tgPress(tgAskCard.id, tgYes);
 const tgQueued = (await db.from("scheduled_emails").select("id").eq("user_id", ansUser).eq("status", "pending")).data!.length;
 const tgEdited = last("editMessageText");
-const tgUndone = await tgPress(tgBriefId, buttonOf(tgEdited, `${nAsk} Undo`).callback_data);
+const tgUndone = await tgPress(tgAskCard.id, buttonOf(tgEdited, "Undo").callback_data);
 const tgBack = last("editMessageText");
-await tgPress(tgBriefId, buttonOf(tgBack, `${nAsk} No`).callback_data);
+await tgPress(tgAskCard.id, buttonOf(tgBack, "Send: No").callback_data);
 await letGo();
 await until("word that it went out", () => /Sent to ann@client\.example/.test(last("editMessageText").text));
 const tgAfter = last("editMessageText");
-ok("a press answers its line once, Undo brings it back, and the message says when it has gone out", () => {
+ok("a press answers its card once, Undo brings it back, and the card says when it has gone out", () => {
   assert.match(tgSaid!, /^Sending to ann@client\.example/);
   assert.equal(tgSaidAgain, "That was already answered");
   assert.equal(tgQueued, 1);
   assert.equal(tgUndone, "Not sent");
-  assert.ok(buttonOf(tgBack, `${nAsk} Yes`));
+  assert.ok(buttonOf(tgBack, "Send: Yes"));
   assert.equal(sent.length, tgSentBefore + 1);
   assert.equal(htmlToText(sent.at(-1)!.html!), "Hi Ann,\n\nI can't make Thursday.\n\nBest,\nIris");
-  assert.ok(!buttons(tgAfter).some((b) => b.text.startsWith(`${nAsk} `)), "no buttons left on the line");
-  assert.equal(tgAfter.message_id, tgBriefId);
+  assert.deepEqual(labels(tgAfter), [], "no buttons left on the card");
+  assert.equal(tgAfter.message_id, tgAskCard.id);
 });
-await tgPress(tgBriefId, `${Number(nLong) - 1}|read`);
+await tgPress(tgLongCard.id, "0|read");
 const tgRead = last();
 const tgReadId = tgMessageId;
 await db.from("draft_emails").update({ body_html: "<p>Something else.</p>" }).eq("id", tgLong);
-const tgChanged = await tgPress(tgReadId, buttonOf(tgRead, "Send").callback_data);
+const tgChanged = await tgPress(tgReadId, buttonOf(tgRead, "Send reply").callback_data);
 const tgFresh = last("editMessageText");
-ok("Read fetches the whole text with Send under it, and one that changed meanwhile is not sent", () => {
+ok("Show fetches the whole text with Send under it, and one that changed meanwhile is not sent", () => {
   assert.ok(tgRead.text.replace(/ +\n/g, "\n").includes(longText.replace(/ +\n/g, "\n")), tgRead.text);
   assert.equal(tgChanged, "This changed after you saw it. Look again.");
   assert.ok(tgFresh.text.includes("Something else."));
   assert.equal(sent.length, tgSentBefore + 1);
 });
 await tgPress(tgReadId, buttonOf(tgFresh, "Discard").callback_data);
-const tgForged = await tgPress(tgBriefId, `${Number(nTodo) - 1}|0.000000000000`);
+const tgForged = await tgPress(tgTodoCard.id, "0|0.000000000000");
 const tgOld = await tgPress(9999, "0|0.000000000000");
-const tgGone = outs("editMessageText").filter((c) => c.body.message_id === tgBriefId).at(-1)!.body;
+const tgGone = outs("editMessageText").filter((c) => c.body.message_id === tgLongCard.id).at(-1)!.body;
 ok("the same line in another message moves along; a button that is not there does nothing", () => {
-  assert.ok(!buttons(tgGone).some((b) => b.text.startsWith(`${nLong} `) && b.text !== `${nLong} Undo`));
+  assert.ok(labels(tgGone).every((b) => b === "Undo"));
   assert.match(tgForged!, /changed after you saw it/);
   assert.match(tgOld!, /too old/);
 });
 
 // A draft whose text is too long even alone is not offered for sending.
 const tgHuge = await ansDraft(tgLongMail, `Hi Ann,\n\n${"The figures are in the second sheet. ".repeat(200)}\n\nBest`);
+const tgAgain = outs().length;
 tgText("/brief");
-await until("the Brief again", () => /decisions? waits? for you/.test(last().text));
-const tgHugeAt = buttons(last()).find((b) => b.text.endsWith("Read"))!;
-await tgPress(tgMessageId, tgHugeAt.callback_data);
+await until("the Brief again", () => sentFrom(tgAgain).some((c) => buttons(c.body).some((b) => b.text === "Show the whole reply")));
+const tgHugeAt = sentFrom(tgAgain).find((c) => buttons(c.body).some((b) => b.text === "Show the whole reply"))!;
+await tgPress(tgHugeAt.id, buttonOf(tgHugeAt.body, "Show the whole reply").callback_data);
 ok("a text too long to show whole is never offered for sending", () => {
-  assert.ok(!buttons(last()).some((b) => b.text === "Send"));
+  assert.ok(!labels(last()).some((b) => b.startsWith("Send")));
   assert.match(last().text, /The rest is in Tabellar/);
   assert.ok(last().text.length <= 4096);
 });
@@ -2783,8 +2824,8 @@ tellAll({ title: "Ann Lee", subtitle: "Reply draft ready", body: "Asks which roo
 await telegram.idle();
 const tgNote = last();
 ok("new mail comes with its answers", () => {
-  assert.equal(tgNote.text, "Ann Lee: Asks which room.\nSend the reply Tabellar wrote?\nTo ann@client.example: Hi Ann, Room 4. Best, Iris");
-  assert.deepEqual(buttons(tgNote).map((b) => b.text), ["Send", "Discard"]);
+  assert.equal(tgNote.text, "Ann Lee\nAsks which room.\nSend the reply Tabellar wrote?\nTo ann@client.example: Hi Ann, Room 4. Best, Iris");
+  assert.deepEqual(buttons(tgNote).map((b) => b.text), ["Send reply", "Discard"]);
 });
 await db.from("draft_emails").delete().eq("id", tgRoom);
 await db.from("profiles").update({ autonomy_level: "autopilot" }).eq("id", ansUser);
@@ -2798,7 +2839,7 @@ const autopilotReply = async (id: string) => {
 };
 const tgAuto1 = await autopilotReply("tg4");
 const tgAutoNote = last();
-const tgCancel = await tgPress(tgMessageId, buttonOf(tgAutoNote, "Cancel").callback_data);
+const tgCancel = await tgPress(tgMessageId, buttonOf(tgAutoNote, "Cancel the send").callback_data);
 const tgAutoLeft = (await db.from("scheduled_emails").select("status").eq("email_id", tgAuto1).single()).data!.status;
 const tgAutoEdit = last("editMessageText").text;
 await autopilotReply("tg5");
@@ -2808,7 +2849,7 @@ await letGo();
 await until("the Autopilot message to say so", () => /Sent to ann/.test(last("editMessageText").text));
 await telegram.idle();
 ok("an Autopilot reply comes with its text and Cancel while its window is open, and says when it went", () => {
-  assert.equal(tgAutoNote.text, "Autopilot replies in 5 min\n\nAnn Lee: Auto tg4\nTo ann@client.example: Hi Ann, Yes. Iris");
+  assert.equal(tgAutoNote.text, "Autopilot replies in 5 min\n\nAnn Lee\nAuto tg4\nTo ann@client.example: Hi Ann, Yes. Iris");
   assert.equal(tgCancel, "Cancelled, kept as a draft");
   assert.equal(tgAutoLeft, "cancelled");
   assert.match(tgAutoEdit, /Cancelled, kept as a draft/);
@@ -2869,10 +2910,12 @@ const tgPaused = (await db.from("profiles").select("engine_paused").eq("id", ans
 tgText("/resume");
 await until("resumed", () => /working again/.test(last().text));
 const tgResumed = (await db.from("profiles").select("engine_paused").eq("id", ansUser).single()).data!.engine_paused;
+const tgWaitFrom = outs().length;
 tgText("Waiting");
-await until("who owes an answer", () => /^(You wait on \d+|Nobody owes you an answer)/.test(last().text));
+await until("who owes an answer", () => sentFrom(tgWaitFrom).some((c) => /^(You wait on \d+|Nobody owes you an answer)/.test(c.body.text)));
+const tgRepliesFrom = outs().length;
 tgText("Replies");
-await until("the replies", () => /waits? for your yes|waiting for your yes/.test(last().text));
+await until("the replies", () => sentFrom(tgRepliesFrom).some((c) => /waits? for your yes|waiting for your yes/.test(c.body.text)));
 tgText("/help");
 await until("help", () => /Reply to a message about an email/.test(last().text));
 const tgHelp = last();

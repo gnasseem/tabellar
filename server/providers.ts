@@ -175,7 +175,13 @@ export type Calendar = {
   // Is this event already on the calendar? By iCalendar UID, else an event
   // a day either side that starts then or has one of `people` on it.
   find(a: Box, q: { uid?: string; start?: string | null; people?: string[] }): Promise<LinkedEvent | null>;
+  // Other people's busy times and time zone, for those whose calendar the
+  // user may see (colleagues, mostly); the rest are left out.
+  theirs?(a: Box, people: string[], from: Date, to: Date): Promise<Map<string, Theirs>>;
 };
+
+// What someone else's calendar shows: busy times, and its zone (IANA) when told.
+export type Theirs = { busy: { start: string; end: string }[]; zone: string | null };
 
 export type Box = Pick<Account, "id" | "user_id" | "address" | "token_ref" | "history_id" | "server">;
 

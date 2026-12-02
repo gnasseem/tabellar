@@ -6,7 +6,7 @@
 import { loadTokens, saveTokens, refreshAccessToken, revokeGoogleTokens, type TokenData } from "./google.ts";
 import { calendarHeaders, parseIcs } from "./rules.ts";
 import { addressOf, bodyOf, htmlToText, writeMessage, type BodyNode } from "./mime.ts";
-import type { AttachmentInfo, Calendar, CalEvent, DraftStub, DraftText, EmailData, HeaderRow, LinkedEvent, Mail, MailboxChanges, NewEvent, Outgoing, Sent, SendAs } from "./providers.ts";
+import type { AttachmentInfo, Calendar, CalEvent, DraftStub, DraftText, EmailData, HeaderRow, LinkedEvent, Mail, MailboxChanges, NewEvent, Outgoing, Sent, SendAs, Theirs } from "./providers.ts";
 import { isReceipt, receiptOf } from "./receipts.ts";
 
 const GMAIL_BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
@@ -995,7 +995,7 @@ export async function searchGoogleContacts(
 
 const CALENDAR = "https://www.googleapis.com/calendar/v3";
 
-async function calendarRequest(tokenRef: string, path: string, init: RequestInit = {}): Promise<any> {
+async function calendarRequest(tokenRef: string, path: string, init: RequestInit = {}, quiet = false): Promise<any> {
   const { tokenData } = await resolveTokens(tokenRef);
   const res = await fetch(`${CALENDAR}${path}`, {
     signal: AbortSignal.timeout(30_000),
@@ -1003,7 +1003,7 @@ async function calendarRequest(tokenRef: string, path: string, init: RequestInit
     headers: { Authorization: `Bearer ${tokenData.token}`, "Content-Type": "application/json", ...(init.headers ?? {}) },
   });
   if (!res.ok) {
-    console.error(`[calendar] google error status=${res.status} body=${await res.text().catch(() => "")}`);
+    if (!quiet) console.error(`[calendar] google error status=${res.status} body=${await res.text().catch(() => "")}`);
     throw Object.assign(new Error("Google Calendar did not accept it"), { status: 502 });
   }
   return res.json();
@@ -1030,6 +1030,24 @@ const googleCalendar: Calendar = {
       body: JSON.stringify({ timeMin: from.toISOString(), timeMax: to.toISOString(), items: [{ id: "primary" }] }),
     });
     return data.calendars?.primary?.busy ?? [];
+  },
+  async theirs(a, people, from, to) {
+    const out = new Map<string, Theirs>();
+    if (!people.length) return out;
+    const data = await calendarRequest(a.token_ref, "/freeBusy", {
+      method: "POST",
+      body: JSON.stringify({ timeMin: from.toISOString(), timeMax: to.toISOString(), items: people.map((id) => ({ id })) }),
+    });
+    await Promise.all(
+      people.map(async (p) => {
+        const c = data.calendars?.[p];
+        if (!c || c.errors?.length) return;
+        // Its zone is there only where more than free and busy is shared.
+        const zone = await calendarRequest(a.token_ref, `/calendars/${encodeURIComponent(p)}?fields=timeZone`, {}, true).then((d) => (d.timeZone as string) || null, () => null);
+        out.set(p, { busy: c.busy ?? [], zone });
+      }),
+    );
+    return out;
   },
   async events(a, from, to, max) {
     const q = new URLSearchParams({

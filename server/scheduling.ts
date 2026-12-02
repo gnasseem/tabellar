@@ -13,12 +13,12 @@ import { db } from "./db.ts";
 import { act, engineSettings, type Planned } from "./actions.ts";
 import { blocksOf } from "./choices.ts";
 import { looksLikeInstructions } from "./policy.ts";
-import { displayName } from "./profile.ts";
-import { calendarAccount, userCalendar, type Box, type Calendar } from "./providers.ts";
+import { displayName, namesOf } from "./profile.ts";
+import { calendarAccount, mail, userCalendar, type Box, type Calendar } from "./providers.ts";
 import { COMMITS, languageOf, NEGATED, sentencesOf, type EmailRow } from "./replies.ts";
 import { daysIn, meetingOf, parseTime, parseZone, timeIn, toInstant, todayIn, wallIn, ZONE_AFTER, type Day } from "./rules.ts";
 import { addressesIn } from "./senders.ts";
-import { listAccounts } from "./accounts.ts";
+import { accountById, listAccounts } from "./accounts.ts";
 import { ownWords } from "./writing.ts";
 
 const MIN = 60_000;
@@ -118,9 +118,54 @@ export async function freeOn(cal: { account: Box; calendar: Calendar }, hours: H
   return { slots, busy };
 }
 
+// ── The other side ──────────────────────────────────────────────────────────
+
+// Someone a meeting is with: their busy times where their calendar can be
+// seen (colleagues, mostly), and the zone they live in: their calendar's,
+// else the offset their last email was written with.
+export type Person = { address: string; busy: { start: string; end: string }[] | null; zone: string | null };
+const THEIR_DAY = { from: 8 * 60, to: 19 * 60 };
+
+export async function peopleFor(userId: string, cal: { account: Box; calendar: Calendar }, addresses: string[], from: Date, to: Date): Promise<Person[]> {
+  const wanted = [...new Set(addresses.map(lc).filter(Boolean))];
+  const seen = cal.calendar.theirs && wanted.length ? await cal.calendar.theirs(cal.account, wanted, from, to).catch((e) => (console.error("[scheduling] their calendars:", (e as Error).message), null)) : null;
+  return Promise.all(wanted.map(async (address) => ({ address, busy: seen?.get(address)?.busy ?? null, zone: seen?.get(address)?.zone ?? (await zoneFromMail(userId, address)) })));
+}
+
+// The offset on a Date header, as a zone Intl takes ("+04:00"). Mail servers
+// that write every date in UTC say nothing of where the writer is.
+export function offsetZone(date: string | null | undefined): string | null {
+  const m = String(date ?? "").match(/([+-])(\d{2}):?(\d{2})\s*(?:\([^)]*\))?\s*$/);
+  if (!m || (m[2] === "00" && m[3] === "00")) return null;
+  return `${m[1]}${m[2]}:${m[3]}`;
+}
+
+async function zoneFromMail(userId: string, address: string): Promise<string | null> {
+  const { data: e } = await db.from("emails").select("gmail_id, account_id").eq("user_id", userId).eq("sender_email", address).order("received_at", { ascending: false }).limit(1).maybeSingle();
+  const account = e ? await accountById(userId, e.account_id as string | null) : null;
+  if (!e || !account) return null;
+  const h = await mail(account).headers(account, String(e.gmail_id), ["date"]).catch(() => ({}) as Record<string, string>);
+  return offsetZone(h.date);
+}
+
+// Whether a time suits everyone: free where their calendar shows, and within
+// their day where their zone is known.
+export function suitsThem(people: Person[], start: Date, minutes: number): boolean {
+  const end = start.getTime() + minutes * MIN;
+  return people.every((p) => {
+    if (p.busy?.some((b) => start.getTime() < Date.parse(b.end) && end > Date.parse(b.start))) return false;
+    if (!p.zone) return true;
+    const [h, m] = wallIn(start, p.zone).slice(11, 16).split(":").map(Number);
+    return h * 60 + m >= THEIR_DAY.from && h * 60 + m + minutes <= THEIR_DAY.to;
+  });
+}
+
+// A time as someone in another zone reads it, when their clock differs.
+export const otherClock = (d: Date, tz: string, theirs: string | null) => (theirs && inZone(d, theirs) !== inZone(d, tz) ? d.toLocaleTimeString("en-GB", { timeZone: theirs, hour: "2-digit", minute: "2-digit" }) : null);
+
 // Two free times on two days: the days the email names, else the next working
 // days; on the hour or half hour, a morning and an afternoon where there are both.
-export async function offer(cal: { account: Box; calendar: Calendar }, hours: Hours, tz: string, text: string, sent: Date, minutes: number): Promise<Date[]> {
+export async function offer(cal: { account: Box; calendar: Calendar }, hours: Hours, tz: string, text: string, sent: Date, minutes: number, people: Person[] = []): Promise<Date[]> {
   const today = todayIn(tz, new Date());
   const asked = daysIn(text, todayIn(tz, sent)).filter((d) => noonOf(d) >= noonOf(today));
   const ahead = Array.from({ length: LOOK_DAYS * 2 }, (_, i) => later(today, i + 1));
@@ -131,7 +176,7 @@ export async function offer(cal: { account: Box; calendar: Calendar }, hours: Ho
   const out: Date[] = [];
   for (const d of asked.length ? asked : week.length ? week : ahead) {
     const { slots } = await freeOn(cal, hours, tz, d, minutes);
-    const good = slots.map((s) => new Date(s.start)).filter((s) => s.getUTCMinutes() % 30 === 0 && s.getTime() > Date.now() + 2 * 3600_000 && !held.has(s.toISOString()));
+    const good = slots.map((s) => new Date(s.start)).filter((s) => s.getUTCMinutes() % 30 === 0 && s.getTime() > Date.now() + 2 * 3600_000 && !held.has(s.toISOString()) && suitsThem(people, s, minutes));
     const at = (s: Date) => Number(wallIn(s, tz).slice(11, 13));
     const pick = out.length ? (good.find((s) => at(s) >= 14) ?? good[0]) : (good.find((s) => at(s) >= 10) ?? good[0]);
     if (pick) out.push(pick);
@@ -143,6 +188,64 @@ export async function offer(cal: { account: Box; calendar: Calendar }, hours: Ho
     if (out.length === 2) break;
   }
   return out.sort((a, b) => a.getTime() - b.getTime());
+}
+
+// Free times with some people, for Ask: within the user's working hours,
+// free on their calendar and on the others' where it can be seen, and within
+// the others' day where their zone is known. Each time also in their clock.
+export async function timesWith(userId: string, addresses: string[], minutes: number, days: number, start?: string): Promise<string> {
+  const cal = await userCalendar(userId);
+  if (!cal) return "No calendar is connected.";
+  const { data: me } = await db.from("profiles").select("working_hours").eq("id", userId).maybeSingle();
+  const hours = me?.working_hours as Hours;
+  const tz = hours?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const today = todayIn(tz, new Date());
+  const first = /^\d{4}-\d{2}-\d{2}$/.test(start ?? "") ? { y: Number(start!.slice(0, 4)), m: Number(start!.slice(5, 7)), d: Number(start!.slice(8, 10)) } : today;
+  const span = Math.min(Math.max(days, 1), 14);
+  const people = await peopleFor(userId, cal, addresses, toInstant(first, 0, { iana: tz }), toInstant(later(first, span), 0, { iana: tz }));
+  const names = await namesOfPeople(userId, people.map((p) => p.address));
+  const lines: string[] = [];
+  for (let i = 0; i < span && lines.length < 10; i++) {
+    const { slots } = await freeOn(cal, hours, tz, later(first, i), minutes);
+    const good = slots.map((x) => new Date(x.start)).filter((x) => x.getUTCMinutes() % 30 === 0 && suitsThem(people, x, minutes));
+    // A few a day, spread over it.
+    for (const x of good.filter((_, n) => n % Math.max(1, Math.floor(good.length / 3)) === 0).slice(0, 3)) {
+      const theirs = people.map((p) => (otherClock(x, tz, p.zone) ? `${names.get(p.address)}: ${otherClock(x, tz, p.zone)}` : "")).filter(Boolean);
+      lines.push(`${labelOf(x, tz)} to ${new Date(x.getTime() + minutes * MIN).toLocaleTimeString("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit" })}${theirs.length ? ` (${theirs.join("; ")})` : ""}`);
+    }
+  }
+  const about = people.map((p) => {
+    const who = names.get(p.address);
+    const seen = p.busy ? "their calendar was checked" : "their calendar cannot be seen, so only the user's was checked";
+    const zone = p.zone ? `they are on ${zoneName(p.zone)}` : "their time zone is unknown";
+    return `${who}: ${seen}; ${zone}.`;
+  });
+  const twoClocks = lines.some((l) => l.endsWith(")"));
+  return [`Free times (in ${tz}${twoClocks ? ", with their own clock in brackets" : ""}):`, lines.length ? lines.join("\n") : "None in those days.", ...about].join("\n");
+}
+
+// Whether a meeting at this time suits its people, in words for Ask.
+export async function clashes(userId: string, addresses: string[], start: Date, minutes: number): Promise<string> {
+  const cal = await userCalendar(userId);
+  if (!cal || !addresses.length) return "";
+  const tz = (((await db.from("profiles").select("working_hours").eq("id", userId).maybeSingle()).data?.working_hours as Hours) ?? null)?.timezone || "UTC";
+  const people = await peopleFor(userId, cal, addresses, new Date(start.getTime() - DAY), new Date(start.getTime() + DAY));
+  const names = await namesOfPeople(userId, people.map((p) => p.address));
+  const end = start.getTime() + minutes * MIN;
+  const out: string[] = [];
+  for (const p of people) {
+    const who = names.get(p.address);
+    if (p.busy?.some((b) => start.getTime() < Date.parse(b.end) && end > Date.parse(b.start))) out.push(`${who} is busy then.`);
+    const clock = otherClock(start, tz, p.zone);
+    if (clock) out.push(`That is ${clock} for ${who}${suitsThem([{ ...p, busy: null }], start, minutes) ? "" : ", outside their day"}.`);
+  }
+  return out.join(" ");
+}
+
+const zoneName = (zone: string) => (/^[+-]/.test(zone) ? `UTC${zone}` : zone);
+async function namesOfPeople(userId: string, addresses: string[]): Promise<Map<string, string>> {
+  const names = await namesOf(userId, addresses);
+  return new Map(addresses.map((a) => [a, names.get(a) ?? a]));
 }
 
 // Times in drafts and answers of the last days that nobody has taken yet.
@@ -172,9 +275,10 @@ const spoken = (d: Date, tz: string, locale: string, zone: boolean) => {
 export const labelOf = (d: Date, tz: string) => `${d.toLocaleDateString("en-GB", { timeZone: tz, weekday: "short", day: "numeric", month: "short" }).replace(",", "")}, ${d.toLocaleTimeString("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit" })}`;
 
 // The free times as the answers of a draft: either, the first, the second.
-export function answersFor(slots: Date[], tz: string, text: string, zone: boolean): { label: string; text: string }[] {
+// Written in the other side's own time where it differs and is known.
+export function answersFor(slots: Date[], tz: string, text: string, zone: boolean, theirs: string | null = null): { label: string; text: string }[] {
   const l = IN[languageOf(text)] ?? IN.en;
-  const words = slots.map((s) => spoken(s, tz, l.locale, zone));
+  const words = slots.map((s) => (l.locale === "en-GB" && otherClock(s, tz, theirs) ? `${spoken(s, theirs!, l.locale, false)} your time` : spoken(s, tz, l.locale, zone)));
   const one = slots.map((s, i) => ({ label: labelOf(s, tz), text: l.one(words[i].replace(/^\p{Ll}/u, (x) => x.toUpperCase())) }));
   return slots.length === 2 ? [{ label: "Either", text: l.both(words[0], words[1]) }, ...one] : one;
 }
@@ -215,8 +319,14 @@ export async function slotsFor(userId: string, e: EmailRow, zoneKnown: boolean):
   // A time of theirs is a yes or a no, not times of the user's.
   if (timesIn(own, tz, sent).some((t) => t.start.getTime() > Date.now())) return null;
   try {
-    const slots = await offer(cal, hours, tz, own, sent, minutesIn(own));
-    return slots.length ? { slots, answers: answersFor(slots, tz, `${e.subject ?? ""} ${own}`, !zoneKnown) } : null;
+    const minutes = minutesIn(own);
+    // The other side's calendar and zone, where they can be known.
+    const people = await peopleFor(userId, cal, [e.reply_to_email || e.sender_email || ""], new Date(), new Date(Date.now() + LOOK_DAYS * 2 * DAY));
+    const fitted = await offer(cal, hours, tz, own, sent, minutes, people);
+    const known = people.some((p) => p.busy || p.zone);
+    const slots = fitted.length || !known ? fitted : await offer(cal, hours, tz, own, sent, minutes);
+    const theirs = people[0]?.zone ?? null;
+    return slots.length ? { slots, answers: answersFor(slots, tz, `${e.subject ?? ""} ${own}`, !zoneKnown && !theirs, theirs) } : null;
   } catch (err) {
     console.error("[scheduling] free times:", (err as Error).message);
     return null;

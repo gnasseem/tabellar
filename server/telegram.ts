@@ -50,7 +50,7 @@ const KEYS = { keyboard: [[{ text: "Brief" }, { text: "Today" }], [{ text: "Repl
 const HELP = [
   "Here is what you can do:",
   "• Brief, Today, Replies, Waiting: the buttons below.",
-  "• Press an answer under a line to do it there. Undo takes it back.",
+  "• Each thing that needs you comes as its own message; press a button under it to do it there. Undo takes it back.",
   "• Reply to a message about an email, in your own words (\"tell her Thursday works\"), and Tabellar writes the answer for you to send.",
   "• Write anything else to ask about your mail: \"what did Sam send this week?\", \"draft a note to Lee about the budget\".",
   "• \"Remember ...\" keeps something for good. \"From now on ...\" makes an automation.",
@@ -268,8 +268,35 @@ async function profileOf(userId: string): Promise<Row | null> {
   return data;
 }
 
+// Answers named for a phone, where the line above is not always in view:
+// what each does, said in full. Labels of a draft's own choices are kept.
+const SPOKEN: Record<string, Record<string, string>> = {
+  draft: { Send: "Send reply", Discard: "Discard", Tomorrow: "Snooze to tomorrow" },
+  act: { Send: "Send reply", Dismiss: "Dismiss" },
+  meeting: { Dismiss: "Not this" },
+  todo: { Done: "Mark done", Tomorrow: "Move to tomorrow", "Next week": "Move to next week" },
+  back: { Done: "Mark done", Tomorrow: "Snooze to tomorrow" },
+  read: { Done: "Mark done", Tomorrow: "Snooze to tomorrow" },
+  asks: { Done: "I'll handle it", Tomorrow: "Snooze to tomorrow" },
+  wait: { Nudge: "Draft a nudge", Drop: "Stop waiting" },
+  sending: { Cancel: "Cancel the send" },
+};
+const spoken = (key: string, label: string) => SPOKEN[key.slice(0, key.indexOf(":"))]?.[label] ?? (/^In \d+ days$/.test(label) ? `Remind me ${label.toLowerCase()}` : label);
+
+// Two to a row, a long one on its own.
+function rows(buttons: Row[]): Row[][] {
+  const out: Row[][] = [];
+  for (const b of buttons) {
+    const last = out.at(-1);
+    if (last && last.length < 2 && String(b.text).length <= 18 && String(last[0].text).length <= 18) last.push(b);
+    else out.push([b]);
+  }
+  return out;
+}
+
 // The text with its entities and buttons. A line is as it stands now, so one
-// dealt with elsewhere says so.
+// dealt with elsewhere says so. A message holds one line, a card: who in bold,
+// what they said, then the decision in italics and what would be sent.
 async function render(userId: string, m: Omit<Message, "id">, quote = QUOTE): Promise<Row> {
   let text = "";
   const entities: Row[] = [];
@@ -282,23 +309,24 @@ async function render(userId: string, m: Omit<Message, "id">, quote = QUOTE): Pr
   if (m.title) put(m.title, "bold");
   if (m.head) (gap(), put(clip(m.head, quote ? 1_200 : 500)));
   for (const [i, l] of m.lines.entries()) {
+    // Messages from before cards held several lines, numbered.
     const n = m.lines.length > 1 ? `${i + 1}` : "";
     gap();
     if (n) put(`${n}. `);
-    if (l.who) (put(clip(l.who, 60), "bold"), put(l.text ? ": " : ""));
-    put(clip(l.text, quote ? 200 : 110));
+    if (l.who) (put(clip(l.who, 60), "bold"), put(l.text ? "\n" : ""));
+    put(clip(l.text, quote ? 300 : 110));
     const buttons: Row[] = [];
-    const button = (label: string, what: string) => buttons.push({ text: n ? `${n} ${label}` : label, callback_data: `${i}|${what}` });
+    const button = (label: string, what: string) => buttons.push({ text: n ? `${n}. ${label}` : label, callback_data: `${i}|${what}` });
     const o = l.said ? null : await options(userId, l.key);
-    if (l.said) (put("\n"), put(l.said, "italic"));
+    if (l.said) (put("\n"), put(`✓ ${l.said}`, "italic"));
     else if (!o) (put("\n"), put("No longer waiting", "italic"));
     else {
       const written = o.options.some((x) => x.sends !== undefined) || /^(draft|sending):/.test(l.key);
       let shown = true;
-      if (l.about) put(`\n${clip(l.about, quote || 90)}`);
+      if (l.about) (put("\n"), put(clip(l.about, quote || 90), "italic"));
       if (written && o.shows) {
         const whole = l.full ? `To ${o.to}\n\n${o.shows}` : `To ${o.to}: ${inLine(o.shows)}`;
-        shown = !l.hide && whole.length <= (l.full ? FULL : quote);
+        shown = !l.hide && whole.length <= (l.full ? FULL : quote * 2);
         if (shown) (put("\n"), put(whole, "blockquote"));
         else if (l.full) (put("\n"), put(clip(whole, FULL), "blockquote"), put("\nThe rest is in Tabellar."));
       } else if (o.shows && !l.hide) {
@@ -307,11 +335,13 @@ async function render(userId: string, m: Omit<Message, "id">, quote = QUOTE): Pr
       }
       // What would be sent is there to read, or it is not offered.
       const may = o.options.filter((x) => shown || x.sends === undefined);
-      if (!shown && !l.full && !l.hide) button("Read", "read");
-      for (const x of may) button(clip(x.label, 30), x.pick);
+      if (!shown && !l.full && !l.hide) button("Show the whole reply", "read");
+      // A draft's own choices say what they send.
+      const choices = may.filter((x) => x.sends !== undefined).length > 1;
+      for (const x of may) button(clip(choices && x.sends !== undefined ? `Send: ${x.label}` : spoken(l.key, x.label), 40), x.pick);
     }
     if (l.undo) button("Undo", "undo");
-    if (buttons.length) keys.push(buttons);
+    keys.push(...rows(buttons));
   }
   if (m.tail) (gap(), put(clip(m.tail, quote ? 1_200 : 500)));
   if (m.show) keys.push([{ text: "Show", callback_data: "brief" }]);
@@ -319,13 +349,21 @@ async function render(userId: string, m: Omit<Message, "id">, quote = QUOTE): Pr
   return { text: clip(text, MOST), entities: entities.filter((e) => e.offset + e.length < MOST), link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: keys } };
 }
 
-async function post(s: State, m: Omit<Message, "id">): Promise<void> {
-  const sent = await call(s, "sendMessage", { chat_id: s.chat, ...(await render(s.user_id, m)) });
+// A list goes as its head, then a card per line, each with its own answers;
+// only the first message of it makes the phone ring.
+async function post(s: State, m: Omit<Message, "id">, quiet = false): Promise<void> {
+  if (m.lines.length > 1) {
+    const head = !!(m.title || m.head || m.tail || m.show);
+    if (head) await post(s, { ...m, lines: [] }, quiet);
+    for (const [i, l] of m.lines.entries()) await post(s, { title: "", head: "", lines: [l], tail: "" }, quiet || head || i > 0);
+    return;
+  }
+  const sent = await call(s, "sendMessage", { chat_id: s.chat, ...(await render(s.user_id, m)), ...(quiet ? { disable_notification: true } : {}) });
   refused = null;
   if (m.lines.length) await keep(s, { messages: [...s.messages, { ...m, id: sent.message_id }].slice(-KEPT) });
 }
 
-const say = (s: State, text: string) => call(s, "sendMessage", { chat_id: s.chat, text: clip(text, MOST), link_preview_options: { is_disabled: true } });
+const say = (s: State, text: string) => call(s, "sendMessage", { chat_id: s.chat, ...rich(text), link_preview_options: { is_disabled: true } });
 
 // Every message that holds one of these lines, as it stands now.
 async function redraw(s: State, has: (l: Line) => boolean): Promise<void> {
@@ -367,7 +405,7 @@ async function briefMessage(userId: string, b: Brief, me: Row | null): Promise<O
       const cal = await userCalendar(userId);
       const left = 1440 - wallClock(tz).minute;
       const events = cal ? await cal.calendar.events(cal.account, new Date(), new Date(Date.now() + left * 60_000), 8) : [];
-      if (events.length) head.push(events.map((e) => `${e.allDay || !e.start ? "All day" : when(e.start, tz, false)}  ${clip(line1(e.title), 80)}`).join("\n"));
+      if (events.length) head.push(["On your calendar today", ...events.map((e) => `${e.allDay || !e.start ? "All day" : when(e.start, tz, false)}  ${clip(line1(e.title), 80)}`)].join("\n"));
     } catch (e) {
       console.error("[telegram] calendar:", (e as Error).message);
     }
@@ -641,9 +679,9 @@ async function askFor(text: string): Promise<void> {
     if (had) await db.from("conversations").update({ messages, updated_at: new Date().toISOString() }).eq("id", id);
     talk = { id, at: Date.now() };
     const history = before.slice(-HISTORY).map(({ role, content }) => ({ role, content }));
-    const { reply, actions } = await askTabellar(s.user_id, { message: text, history, timezone: timeZone(await profileOf(s.user_id)), conversation_id: id });
+    const { reply, actions } = await askTabellar(s.user_id, { message: text, history, timezone: timeZone(await profileOf(s.user_id)), conversation_id: id, channel: "telegram" });
     const more = actions.some((a) => a.type === "plan_cleanup") ? "\n\nThe plan is in Ask, in the window." : "";
-    await say(s, plain(reply) + more || "No answer. Ask again.");
+    await say(s, reply + more);
     for (const a of actions) {
       const line = (key: string, who: string, words: unknown): Line => ({ key, who, text: line1(words), about: "", full: true });
       const made = !a.data.id ? null : a.type === "save_draft" ? line(`draft:${a.data.id}`, "", a.data.subject) : a.type === "create_meeting" ? line(`meeting:${a.data.id}`, "", `${a.data.title}, ${when(String(a.data.start_time), timeZone(await profileOf(s.user_id)))}`) : null;
@@ -671,15 +709,30 @@ async function showTrial(id: string, text: string): Promise<void> {
   }
 }
 
-// A model's Markdown, without its marks.
-function plain(text: string): string {
-  return text
-    .replace(/^#{1,6}\s+/gm, "")
-    .replace(/^(\s*)[*-]\s+/gm, "$1• ")
-    .replace(/\*\*(.+?)\*\*/g, "$1")
-    .replace(/`([^`\n]+)`/g, "$1")
-    .replace(/\s*\u2014\s*/g, ", ")
-    .trim();
+// A model's Markdown as Telegram text: **bold** stays bold, the other marks
+// go. Entities, not markup, so nothing in the text can break the message.
+function rich(md: string): { text: string; entities: Row[] } {
+  const flat = clip(
+    md
+      .replace(/^#{1,6}\s+/gm, "")
+      .replace(/^(\s*)[*-]\s+/gm, "$1• ")
+      .replace(/`([^`\n]+)`/g, "$1")
+      .replace(/\s*\u2014\s*/g, ", ")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim(),
+    MOST,
+  );
+  let text = "";
+  const entities: Row[] = [];
+  let at = 0;
+  for (const m of flat.matchAll(/\*\*(.+?)\*\*/g)) {
+    text += flat.slice(at, m.index);
+    entities.push({ type: "bold", offset: text.length, length: m[1].length });
+    text += m[1];
+    at = m.index + m[0].length;
+  }
+  text += flat.slice(at);
+  return { text: text || "No answer. Ask again.", entities };
 }
 
 // ── Listening ───────────────────────────────────────────────────────────────

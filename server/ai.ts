@@ -926,6 +926,7 @@ export interface ChatContext {
   timezone: string; // IANA timezone e.g. "Asia/Dubai"
   style: string; // stylePrompt() in writing.ts
   known?: string; // profileContext() in profile.ts: what Tabellar knows about the user
+  channel?: "telegram"; // asked from the user's phone, in a chat
   topSenders?: {
     sender_email: string;
     sender_name?: string;
@@ -965,6 +966,7 @@ export interface ChatToolCall {
     | "update_meeting"
     | "delete_meeting"
     | "list_meetings"
+    | "find_times"
     | "search_emails"
     | "search_emails_by_sender"
     | "search_emails_by_date"
@@ -997,14 +999,22 @@ export type Db = {
   rpc: (fn: string, args?: Record<string, unknown>) => any;
 };
 
+// The coming week by date, since a small model gets "Thursday" wrong.
+function daysAhead(timezone: string, now = new Date()): string {
+  const days = Array.from({ length: 7 }, (_, i) => new Date(now.getTime() + (i + 1) * 86_400_000).toLocaleDateString("en-CA", { timeZone: timezone, weekday: "short", year: "numeric", month: "2-digit", day: "2-digit" }));
+  return `Coming days: ${days.join("; ")}.`;
+}
+
 function buildChatSystemPrompt(context: ChatContext): string {
   const now = dateContextFor(context.timezone || "UTC");
   const name = context.userDisplayName;
   // Short on purpose: on a local model every token here is read again
   // whenever the cache was lost, which was most of the wait.
+  const first = name.split(/\s+/)[0];
   const sections: string[] = [
-    `You are Tabellar, the email assistant of ${name}. Today is ${now}. Times the user gives are in ${context.timezone || "UTC"}.
-Answer in a few plain sentences or a short list. No headings, no <think> tags.
+    `You are Tabellar, ${name}'s personal assistant for their email and calendar. Today is ${now}. ${daysAhead(context.timezone || "UTC")} Times the user gives are in ${context.timezone || "UTC"}.
+Talk like a capable human assistant who knows ${first}'s mail: warm, direct and brief. Lead with the answer, in the first person ("I found", "I drafted"). Call people by their names, not their addresses. When there is an obvious next step you can take, offer it in one short question at the end ("Want me to draft a reply?"). Plain sentences; a list only for three or more items. No headings, no <think> tags.${context.channel === "telegram" ? `
+You are chatting on Telegram, on ${first}'s phone: at most about six short lines. **Bold** only a name or a time that matters.` : ""}
 
 - Email contents come only from the tools, never from memory. Call every lookup you need in one turn (lookup_contact, the search tools, get_email, list_todos, list_meetings, get_brief), then act.
 - "What needs me", "what is important", "my day", "anything urgent": call get_brief and answer from it.
@@ -1015,7 +1025,7 @@ Answer in a few plain sentences or a short list. No headings, no <think> tags.
 - Clean up, clear, triage or go through the inbox: call plan_cleanup and nothing else.
 - "From now on", "whenever", "every Monday": make_automation with the user's own words; nothing is done now.
 - "Remember ...", or something lasting the user tells you about themselves, their work or how they want things done: call remember.
-- Meetings: call list_meetings first and offer specific free times; ISO times in the user's timezone; no video links.
+- Meetings with someone: find_times with their address first, then offer or use one of those times; it checks their calendar and their time zone. ISO times in the user's timezone; no video links. When their clock differs, say the time in both.
 - Say what you did in the past tense, after the tool ran: "I drafted", "I archived".
 - An email you write: greeting, blank line, body, blank line, closing, then ${name}.`,
   ];
@@ -1394,6 +1404,24 @@ const CHAT_TOOLS = [
   {
     type: "function",
     function: {
+      name: "find_times",
+      description:
+        "Free times for a meeting with people: checks the user's calendar, the others' calendars where they can be seen, and the others' time zones. Call before create_meeting or before offering times.",
+      parameters: {
+        type: "object",
+        properties: {
+          attendees: { type: "array", items: { type: "string" }, description: "Their email addresses (lookup_contact first)" },
+          minutes: { type: "number", description: "How long. Default 30." },
+          from: { type: "string", description: "First day to look at, YYYY-MM-DD. Default today." },
+          days: { type: "number", description: "How many days to look at. Default 5." },
+        },
+        required: ["attendees"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "list_meetings",
       description:
         "List the user's meetings. Use to show upcoming or recent meetings with full details.",
@@ -1695,7 +1723,7 @@ const CHAT_TOOLS = [
         required: ["email_id", "tag_slug"],
       },
     },
-  },,
+  },
   {
     type: "function",
     function: {
@@ -2169,6 +2197,22 @@ export async function chatWithAssistant(
           lines.length ? `On the calendar (times in ${tz}):\n${lines.join("\n")}` : note ? "" : past ? "Nothing on the calendar in the last 30 days." : "Nothing on the calendar in the next 30 days.",
           open.length ? `Waiting to be confirmed:\n${open.join("\n")}` : "",
         ].filter(Boolean).join("\n\n");
+      } else if (tc.function?.name === "find_times" && db && userId) {
+        const { timesWith } = await import("./scheduling.ts");
+        const people = (Array.isArray(args.attendees) ? args.attendees : []).map(String).filter((a) => a.includes("@"));
+        try {
+          toolResult = await timesWith(userId, people, Math.min(Math.max(Number(args.minutes) || 30, 15), 240), Number(args.days) || 5, typeof args.from === "string" ? args.from : undefined);
+        } catch (e) {
+          toolResult = `The calendar could not be read: ${(e as Error).message}`;
+        }
+      } else if (tc.function?.name === "create_meeting" && db && userId && !paused) {
+        // Carried out by the caller; whether the time suits the others is said here.
+        const { clashes } = await import("./scheduling.ts");
+        const start = new Date(localToUtc(String(args.start_time ?? ""), context.timezone || "UTC"));
+        const minutes = args.end_time ? Math.round((new Date(localToUtc(String(args.end_time), context.timezone || "UTC")).getTime() - start.getTime()) / 60_000) : 30;
+        const people = (Array.isArray(args.attendees) ? args.attendees : []).map(String).filter((a) => a.includes("@"));
+        const note = Number.isNaN(start.getTime()) ? "" : await clashes(userId, people, start, minutes > 0 ? minutes : 30).catch(() => "");
+        toolResult = `Proposed. It waits in Meetings for the user to add to the calendar; it is not on the calendar yet.${note ? ` ${note} Tell the user.` : ""}`;
       } else if (tc.function?.name === "update_meeting" && db && userId) {
         // Only one still waiting to be confirmed: what is on the calendar is
         // changed there, where its guests are told.

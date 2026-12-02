@@ -48,13 +48,13 @@ export function validateRecipients(list: unknown): {
 }
 
 // What Ask's prompt is made of; everything else the model fetches by tools.
-async function askContext(userId: string, timezone: string): Promise<ChatContext> {
+async function askContext(userId: string, timezone: string, channel?: "telegram"): Promise<ChatContext> {
   const [writing, known, { data: me }] = await Promise.all([
     writingFor(userId, null),
     profileContext(userId),
     db.from("profiles").select("display_name").eq("id", userId).single(),
   ]);
-  return { userDisplayName: (me as { display_name?: string } | null)?.display_name || "User", timezone, style: stylePrompt(writing), known };
+  return { userDisplayName: (me as { display_name?: string } | null)?.display_name || "User", timezone, style: stylePrompt(writing), known, channel };
 }
 
 export async function warmAsk(userId: string, timezone: string): Promise<void> {
@@ -62,7 +62,7 @@ export async function warmAsk(userId: string, timezone: string): Promise<void> {
 }
 
 export type AskAction = { type: string; data: Record<string, unknown> };
-type Said = { message: string; history?: { role: "user" | "assistant"; content: string }[]; timezone?: string; conversation_id?: unknown };
+type Said = { message: string; history?: { role: "user" | "assistant"; content: string }[]; timezone?: string; conversation_id?: unknown; channel?: "telegram" };
 
 // An answer kept in its conversation here, so it lands even if the window was
 // closed or showed something else meanwhile. A question the user stopped gets
@@ -87,7 +87,7 @@ export async function askTabellar(userId: string, said: Said): Promise<{ reply: 
   }
 }
 
-async function answerAsk(userId: string, { message, history = [], timezone = "UTC", conversation_id }: Said): Promise<{ reply: string; actions: AskAction[] }> {
+async function answerAsk(userId: string, { message, history = [], timezone = "UTC", conversation_id, channel }: Said): Promise<{ reply: string; actions: AskAction[] }> {
   const keep = (reply: string, actions: unknown[]) => keepAnswer(userId, conversation_id, { content: reply, actions });
 
   // The plan a cleanup request shows: the one already going, or a new one.
@@ -144,7 +144,7 @@ async function answerAsk(userId: string, { message, history = [], timezone = "UT
     return { reply, actions };
   }
 
-  const context = await askContext(userId, timezone);
+  const context = await askContext(userId, timezone, channel);
 
   const { reply: said, tool_calls, seen } = await chatWithAssistant(
     context,

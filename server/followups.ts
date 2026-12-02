@@ -131,7 +131,7 @@ async function candidates(userId: string): Promise<{ sent: Sent; to: { email: st
   const since = new Date(Date.now() - WINDOW_DAYS * DAY).toISOString();
   const [{ data: sentRows }, { data: tracked }, own, { data: listy }] = await Promise.all([
     db.from("emails").select("id, thread_id, recipients, subject, body_text, received_at, awaits_reply, seen_at").eq("user_id", userId).contains("label_ids", ["SENT"]).gte("received_at", since).order("received_at", { ascending: false }).limit(500),
-    db.from("follow_up_reminders").select("thread_id, status, created_at").eq("user_id", userId),
+    db.from("follow_up_reminders").select("thread_id, recipient_email, status, created_at").eq("user_id", userId),
     ownAddresses(userId),
     db.from("senders").select("address, list_id, precedence, category").eq("user_id", userId).or("list_unsubscribe.eq.true,category.eq.promotions"),
   ]);
@@ -139,24 +139,38 @@ async function candidates(userId: string): Promise<{ sent: Sent; to: { email: st
   const lists = new Set<string>((listy ?? []).filter((s) => s.category === "promotions" || bulkHeaders(true, s.list_id as string | null, s.precedence as string | null)).map((s) => String(s.address)));
   const latest = new Map<string, Sent>();
   for (const e of (sentRows ?? []) as Sent[]) if (e.thread_id && !latest.has(e.thread_id)) latest.set(e.thread_id, e);
-  // A reminder that is over (answered, turned down) was about what had been
-  // sent by then; a question sent since is a new one.
-  const isTracked = new Set((tracked ?? []).filter((t) => t.status === "waiting" || t.status === "snoozed" || String(t.created_at) >= (latest.get(String(t.thread_id))?.received_at ?? "")).map((t) => String(t.thread_id)));
-  const threads = [...latest.keys()].filter((t) => !isTracked.has(t));
-  if (!threads.length) return [];
-
-  const answeredAfter = await lastAnswers(userId, threads);
-  const people = threads.map((t) => ({ t, to: personOf(latest.get(t)!.recipients, own, lists) })).filter((x) => x.to);
-  const wrote = await lastFrom(userId, [...new Set(people.map((x) => x.to!.email))]);
-  // Newest first, so the user's latest email to a person is the one kept:
-  // writing to them again, in any thread, supersedes what was sent before.
-  people.sort((a, b) => latest.get(b.t)!.received_at.localeCompare(latest.get(a.t)!.received_at));
+  // Only the user's newest email to a person counts: writing to them again,
+  // in any thread, supersedes what was sent before. So a person is judged by
+  // that one thread, and turning it down never brings up an older one.
+  const people = [...latest.keys()]
+    .map((t) => ({ t, to: personOf(latest.get(t)!.recipients, own, lists) }))
+    .filter((x) => x.to)
+    .sort((a, b) => latest.get(b.t)!.received_at.localeCompare(latest.get(a.t)!.received_at));
   const seen = new Set<string>();
+  const newest: typeof people = [];
+  for (const p of people) {
+    if (seen.has(p.to!.email)) continue;
+    seen.add(p.to!.email);
+    newest.push(p);
+  }
+  // A reminder that is over (answered, turned down) was about what had been
+  // sent by then; a question sent since is a new one. A reminder set for a
+  // person without a thread (from Ask) covers what was sent to them before it.
+  const sentAt = (t: string) => latest.get(t)!.received_at;
+  const isTracked = (t: string, email: string) =>
+    (tracked ?? []).some(
+      (r) =>
+        (String(r.thread_id) === t || String(r.recipient_email).toLowerCase() === email) &&
+        (r.status === "waiting" || r.status === "snoozed" || String(r.created_at) >= sentAt(t)),
+    );
+  const open = newest.filter(({ t, to }) => !isTracked(t, to!.email));
+  if (!open.length) return [];
+
+  const answeredAfter = await lastAnswers(userId, open.map((x) => x.t));
+  const wrote = await lastFrom(userId, open.map((x) => x.to!.email));
   const out: { sent: Sent; to: { email: string; name: string } }[] = [];
-  for (const { t, to } of people) {
+  for (const { t, to } of open) {
     const sent = latest.get(t)!;
-    if (seen.has(to!.email)) continue;
-    seen.add(to!.email);
     if ((answeredAfter.get(t) ?? "") > sent.received_at || (wrote.get(to!.email) ?? "") > sent.received_at) continue;
     out.push({ sent, to: to! });
   }
@@ -205,7 +219,15 @@ export async function followupList(userId: string): Promise<Followup[]> {
     lastFrom(userId, [...new Set(active.map((r) => String(r.recipient_email).toLowerCase()))] as string[]),
     threads.length ? db.from("emails").select("thread_id, received_at").eq("user_id", userId).in("thread_id", threads).contains("label_ids", ["SENT"]) : Promise.resolve({ data: [] as Record<string, unknown>[] }),
   ]);
+  const loose = active.filter((r) => !r.email_id);
+  const { data: toPeople } = loose.length
+    ? await db.from("emails").select("recipients, received_at").eq("user_id", userId).contains("label_ids", ["SENT"]).gte("received_at", loose.map((r) => String(r.created_at)).sort()[0])
+    : { data: [] as Record<string, unknown>[] };
   const lastSent = new Map<string, string>();
+  const sentTo = new Map<string, string>();
+  for (const x of toPeople ?? []) {
+    for (const a of addressesIn(String(x.recipients ?? ""))) if (String(x.received_at) > (sentTo.get(a) ?? "")) sentTo.set(a, String(x.received_at));
+  }
   for (const x of since ?? []) if (String(x.received_at) > (lastSent.get(String(x.thread_id)) ?? "")) lastSent.set(String(x.thread_id), String(x.received_at));
   const out: Followup[] = [];
   for (const r of active) {
@@ -215,9 +237,10 @@ export async function followupList(userId: string): Promise<Followup[]> {
       await db.from("follow_up_reminders").update({ status: "replied" }).eq("id", r.id);
       continue;
     }
-    // The user wrote in the thread again after the reminder was set: that
-    // reminder is over, and what they sent is judged afresh as a suggestion.
-    const again = lastSent.get(String(r.thread_id)) ?? "";
+    // The user wrote in the thread again after the reminder was set (or, for
+    // one set without a thread, wrote to the person at all): that reminder is
+    // over, and what they sent is judged afresh as a suggestion.
+    const again = (r.email_id ? lastSent.get(String(r.thread_id)) : sentTo.get(String(r.recipient_email).toLowerCase())) ?? "";
     if (again > sentAt && again > String(r.created_at)) {
       await db.from("follow_up_reminders").update({ status: "nudged" }).eq("id", r.id);
       continue;
