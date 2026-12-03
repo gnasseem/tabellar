@@ -805,6 +805,15 @@ const bare = (id: string) => id.replace(/^<|>$/g, "");
 // to carry first in its References to stay in it.
 const rootOf = (threadId: string | undefined) => (threadId?.includes("@") && !threadId.startsWith("uid:") ? `<${bare(threadId)}>` : undefined);
 
+const WEB_MAIL: Record<string, { url: string; label: string }> = {
+  icloud: { url: "https://www.icloud.com/mail/", label: "Open iCloud Mail" },
+  fastmail: { url: "https://app.fastmail.com/mail/", label: "Open Fastmail" },
+  yahoo: { url: "https://mail.yahoo.com/", label: "Open Yahoo Mail" },
+  aol: { url: "https://mail.aol.com/", label: "Open AOL Mail" },
+  zoho: { url: "https://mail.zoho.com/", label: "Open Zoho Mail" },
+  gmx: { url: "https://www.gmx.com/", label: "Open GMX" },
+};
+
 export const imapMailbox: Mail = {
   cursor: (a) => session(a, async (c) => JSON.stringify(await cursorNow(c, a))),
 
@@ -1126,6 +1135,14 @@ export const imapMailbox: Mail = {
       const part = m?.x.body ? partAt(m.x.body, attachmentId) : null;
       return part ? { data: part.body.toString("base64url"), size: part.body.length } : null;
     }),
+
+  // Gmail finds one email by its Message-ID; the others have no address for
+  // one email, so their web mail opens.
+  webLink: async (a, id) => {
+    const choice = (a.server as ImapServer | null)?.choice;
+    if (choice === "gmail-password") return { url: `https://mail.google.com/mail/u/${encodeURIComponent(a.address)}/#search/${encodeURIComponent(`rfc822msgid:${id}`)}`, label: "Open in Gmail" };
+    return WEB_MAIL[choice ?? ""] ?? null;
+  },
 
   // IDLE on a connection of its own; `wake` runs when the Inbox changes.
   watch(a, wake) {

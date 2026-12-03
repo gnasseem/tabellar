@@ -17,7 +17,8 @@
 // Telegram can read what a bot sends. So of an email it is given who wrote,
 // its subject, when, the names of its attachments, the summary and what a
 // short answer says; the email's own text and a longer draft only when the
-// user presses Read email or Show, and never an attachment itself. Text is
+// user presses Read email or Show, and an attachment only when they press it
+// under Read email. Text is
 // sent as it is, never as markup, and links in it are not fetched.
 
 import { randomBytes, randomInt } from "node:crypto";
@@ -35,7 +36,7 @@ import { kickEngine } from "./engine.ts";
 import { CHANNELS, inQuietHours, wallClock, type Hours, type Note } from "./notify.ts";
 import { displayName } from "./profile.ts";
 import { whileUserWaits } from "./llm.ts";
-import { userCalendar } from "./providers.ts";
+import { mail, userCalendar, type Box } from "./providers.ts";
 
 // Where Telegram is; `tabellar check` puts its own there.
 export const wire = { base: "https://api.telegram.org", elsewhere: "https://www.google.com/generate_204", plus: PLUS_URL, pollSeconds: 50, retryMs: [5_000, 15_000, 60_000, 300_000, 900_000] };
@@ -112,12 +113,14 @@ function inTurn<T>(f: () => Promise<T>): Promise<T> {
 // the requests on (plus/server.ts, /tg): it sees them on the way, keeps nothing.
 let viaPlus = false;
 
-async function callWith(token: string, method: string, body: Row = {}, ms = 20_000, stop?: AbortSignal): Promise<any> {
+// A file goes as a form, everything else as JSON.
+async function callWith(token: string, method: string, body: Row | FormData = {}, ms = 20_000, stop?: AbortSignal): Promise<any> {
   const timeout = AbortSignal.timeout(ms);
+  const form = body instanceof FormData;
   const r = await fetch(`${viaPlus ? `${wire.plus}/tg` : wire.base}/bot${token}/${method}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    headers: form ? {} : { "Content-Type": "application/json" },
+    body: form ? body : JSON.stringify(body),
     redirect: "error",
     signal: stop ? AbortSignal.any([timeout, stop]) : timeout,
   });
@@ -126,10 +129,10 @@ async function callWith(token: string, method: string, body: Row = {}, ms = 20_0
   return j.result;
 }
 
-function call(s: State, method: string, body: Row = {}): Promise<any> {
+function call(s: State, method: string, body: Row | FormData = {}, ms?: number): Promise<any> {
   const token = secrets.get(s.token_ref);
   if (!token) throw Object.assign(new Error(LOST), { code: 401 });
-  return callWith(token, method, body);
+  return callWith(token, method, body, ms);
 }
 
 const LOST = "The bot's token is not kept here. Connect it again.";
@@ -320,7 +323,7 @@ async function mailOf(userId: string, id: string | null | undefined): Promise<Ma
   if (!id) return null;
   const { data: e } = await db.from("emails").select("id, thread_id, gmail_id, account_id, subject, sender, sender_email, recipients, cc_recipients, received_at, attachments, label_ids, body_text, body_html, snippet, quick").eq("id", id).eq("user_id", userId).maybeSingle();
   if (!e) return null;
-  const { data: account } = e.account_id ? await db.from("accounts").select("provider, address").eq("id", e.account_id).maybeSingle() : { data: null };
+  const { data: account } = e.account_id ? await db.from("accounts").select("*").eq("id", e.account_id).maybeSingle() : { data: null };
   return { ...e, account };
 }
 
@@ -338,10 +341,17 @@ function factsOf(e: Row, tz: string, mine: boolean): string {
 }
 
 // Where the email opens in the mailbox's own web page, where there is one.
-function webLink(e: Mail): string | null {
-  if (e.account?.provider !== "gmail" || !e.thread_id) return null;
-  return `https://mail.google.com/mail/u/${encodeURIComponent(String(e.account.address))}/#all/${encodeURIComponent(String(e.thread_id))}`;
+async function webLink(e: Mail): Promise<{ url: string; label: string } | null> {
+  if (!e.account || !e.gmail_id) return null;
+  return mail(e.account).webLink(e.account as unknown as Box, String(e.gmail_id), e.thread_id ? String(e.thread_id) : null).catch((x) => {
+    console.error("[telegram] the email's web page:", (x as Error).message);
+    return null;
+  });
 }
+
+// What Telegram takes from a bot: 50 MB, and less through Tabellar+ (plus/server.ts).
+const FILE_MOST = () => (viaPlus ? 20 : 50) * 1_048_576;
+const filesToSend = (e: Row) => ((e.attachments as Row[] | null) ?? []).filter((a) => a.filename && a.attachment_id);
 
 // The email's own words: the text the writer wrote, with what they quote or
 // forward under it when that is the point of it; then what came before it in the thread.
@@ -433,7 +443,8 @@ async function render(userId: string, m: Omit<Message, "id">, quote = QUOTE): Pr
   if (m.title) put(m.title, "bold");
   if (m.head) (gap(), put(clip(m.head, quote ? 3_000 : 800)));
   const tz = m.lines.some((l) => l.email) ? timeZone(await profileOf(userId)) : "UTC";
-  let link: string | null = null;
+  let link: { url: string; label: string } | null = null;
+  const files: Row[] = [];
   for (const [i, l] of m.lines.entries()) {
     // Messages from before cards held several lines, numbered.
     const n = m.lines.length > 1 ? `${i + 1}` : "";
@@ -451,7 +462,9 @@ async function render(userId: string, m: Omit<Message, "id">, quote = QUOTE): Pr
       put(whole.body || "(The email has no text.)");
       for (const k of whole.links) entities.push({ type: "text_link", offset: at + k.offset, length: k.length, url: k.url });
       if (whole.before) (put("\n\n"), put(clip(whole.before, quote ? 900 : 300), "blockquote"));
-      link = webLink(e);
+      link = await webLink(e);
+      // Each attachment, sent here when pressed.
+      for (const [k, f] of filesToSend(e).entries()) files.push({ text: clip(`Open ${f.filename}`, 40), callback_data: `${i}|file:${k}` });
     } else {
       if (e) (put(factsOf(e, tz, mine), "italic"), put(l.text ? "\n" : ""));
       put(clip(l.text, quote ? 400 : 110));
@@ -501,7 +514,8 @@ async function render(userId: string, m: Omit<Message, "id">, quote = QUOTE): Pr
   }
   if (m.tail) (gap(), put(clip(m.tail, quote ? 1_200 : 500)));
   if (m.more?.length) keys.push(...rows(m.more.map((b) => ({ text: b.text, callback_data: b.data }))));
-  if (link) keys.push([{ text: "Open in Gmail", url: link }]);
+  keys.push(...rows(files));
+  if (link) keys.push([{ text: link.label, url: link.url }]);
   if (m.show) keys.push([{ text: "Show", callback_data: "brief" }]);
   if (text.length > MOST && quote) return render(userId, m, quote > 120 ? 120 : 0);
   return { text: clip(text, MOST), entities: entities.filter((e) => e.offset + e.length < MOST), link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: keys } };
@@ -743,6 +757,29 @@ function onChange(c: Change): void {
 
 // ── What comes in ───────────────────────────────────────────────────────────
 
+// One attachment of the email, fetched from the mailbox now and sent under its card.
+async function sendAttachment(s: State, line: Line, k: number, under: number, tell: (text?: string) => Promise<unknown>): Promise<void> {
+  const e = await mailOf(s.user_id, line.email);
+  const f = e ? filesToSend(e)[k] : null;
+  if (!e?.account || !f) return void (await tell("That file is no longer in the email."));
+  if (Number(f.size) > FILE_MOST()) return void (await tell(`${f.filename} is ${sizeOf(Number(f.size))}, more than Telegram takes from a bot. Open it in your mailbox.`));
+  await tell(`Getting ${f.filename}`);
+  try {
+    await call(s, "sendChatAction", { chat_id: s.chat, action: "upload_document" }).catch(() => {});
+    const got = await mail(e.account).attachment(e.account as unknown as Box, String(e.gmail_id), String(f.attachment_id));
+    if (!got) throw new Error(`${f.filename} could not be fetched from the mailbox.`);
+    const bytes = Buffer.from(got.data, "base64url");
+    if (bytes.length > FILE_MOST()) throw new Error(`${f.filename} is ${sizeOf(bytes.length)}, more than Telegram takes from a bot. Open it in your mailbox.`);
+    const form = new FormData();
+    form.set("chat_id", String(s.chat));
+    form.set("reply_parameters", JSON.stringify({ message_id: under, allow_sending_without_reply: true }));
+    form.set("document", new Blob([bytes], { type: String(f.mime_type || "application/octet-stream") }), String(f.filename));
+    await call(s, "sendDocument", form, 180_000);
+  } catch (x) {
+    await say(s, (x as Error).message).catch(() => {});
+  }
+}
+
 async function pair(s: State, m: Row): Promise<void> {
   const said = String(m.text ?? "").replace(/^\/start\s*/, "").replace(/[\s-]/g, "").toUpperCase();
   if (!pairing(s) || said !== s.code) return;
@@ -764,6 +801,7 @@ async function press(s: State, q: Row): Promise<void> {
   if (what === "read") return void (await tell(), await post(s, { title: "", head: "", lines: [{ ...line, full: true }], tail: "" }));
   if (what === "mail") return void (await tell(), await post(s, { title: "", head: "", lines: [{ ...line, mail: true, full: true, said: line.said, undo: null }], tail: "" }));
   if (what === "say" || what === "fwd") return void (await tell(), await askWords(s, line, what === "fwd" ? "forward" : "reply"));
+  if (what.startsWith("file:")) return void (await sendAttachment(s, line, Number(what.slice(5)), q.message.message_id, tell));
   // Telegram shows the button working until it is answered. An answer that
   // takes long (one that writes) lets go of it, and what was done is written
   // into the message; one that failed is said in the chat.

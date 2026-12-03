@@ -682,6 +682,11 @@ export const microsoftMailbox: Mail = {
     return x?.contentBytes ? { data: Buffer.from(x.contentBytes, "base64").toString("base64url"), size: x.size ?? 0 } : null;
   },
 
+  async webLink(a, id) {
+    const m = await graph(a, `/me/messages/${id}?$select=webLink`).catch(() => null);
+    return m?.webLink ? { url: String(m.webLink), label: "Open in Outlook" } : null;
+  },
+
   async disconnect(a) {
     accessTokens.delete(a.token_ref);
     secrets.delete(a.token_ref);

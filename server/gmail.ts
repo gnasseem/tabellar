@@ -1116,6 +1116,7 @@ export const gmailMailbox: Mail = {
   hasSentTo: (a, address) => hasSentTo(a.token_ref, address),
   files: (a, q, cap) => listMessageIds(a.token_ref, `has:attachment -in:trash -in:spam ${q.from ? `from:(${q.from.replace(/[()"]/g, " ")}) ` : ""}${q.text.replace(/[(){}"]/g, " ")}`.trim(), cap),
   attachment: (a, id, attachmentId) => fetchAttachment(a.token_ref, id, attachmentId),
+  webLink: async (a, id, threadId) => ({ url: `https://mail.google.com/mail/u/${encodeURIComponent(a.address)}/#all/${encodeURIComponent(threadId || id)}`, label: "Open in Gmail" }),
   contacts: (a) => fetchGoogleContacts(a.token_ref),
   disconnect: (a) => revokeGoogleTokens(a.token_ref),
   calendar: googleCalendar,

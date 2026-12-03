@@ -223,6 +223,9 @@ export type Mail = {
   files?(a: Box, q: { text: string; from: string }, cap: number): Promise<string[]>;
   // An attachment as base64url.
   attachment(a: Box, id: string, attachmentId: string): Promise<{ data: string; size: number } | null>;
+  // Where the email opens in the mailbox's own web page, and what to call it;
+  // a mailbox that cannot open one email there gives its web page.
+  webLink(a: Box, id: string, threadId: string | null): Promise<{ url: string; label: string } | null>;
   contacts?(a: Box): Promise<{ email: string; name: string }[]>;
   // Call `wake` when the mailbox changes, for providers that can push.
   watch?(a: Box, wake: () => void): void;

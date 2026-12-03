@@ -33,7 +33,7 @@ MAILBOXES.fake = {
   cursor: async () => "0", changes: async () => ({ tooOld: false, historyId: "0", added: [], sentAdded: false, labels: [], deleted: [] }), moved: async () => false,
   list: nothing, fetch: nothing, headerRows: nothing, sent: nothing, headers: async () => ({}), threadOf: async () => "",
   send: (_a, m, t) => record(m, t), drafts: nothing, readDraft: async () => null, saveDraft: async () => `draft-${++draftN}`, discardDraft: async (_a, id) => void discarded.push(id), sendDraft: (_a, _d, m, t) => record(m, t),
-  label: async (_a, name) => name, labelNames: nothing, modify: async () => {}, sendAs: nothing, hasSentTo: async () => false, attachment: async () => null, disconnect: async () => {},
+  label: async (_a, name) => name, labelNames: nothing, modify: async () => {}, sendAs: nothing, hasSentTo: async () => false, attachment: async () => null, webLink: async () => null, disconnect: async () => {},
   calendar: { busy: nothing, events: nothing, create: async () => ({ id: "event-1", link: null }), update: async () => ({ id: "event-1", link: null }), cancel: async () => {}, find: async () => null },
 } satisfies Mail;
 
@@ -2639,12 +2639,15 @@ let tgMessageId = 0;
 let tgDown = 0;
 let tgWaiting: (() => void) | null = null;
 const fakeTelegram = httpServer((req, res) => {
-  let raw = "";
-  req.on("data", (d) => (raw += d));
+  const chunks: Buffer[] = [];
+  req.on("data", (d: Buffer) => chunks.push(d));
   req.on("end", async () => {
     // Reached straight, or through Tabellar+'s relay (/tg), which passes it on as it is.
     const [, token, method] = req.url!.replace(/^\/tg(?=\/bot)/, "").match(/^\/bot([^/]+)\/(\w+)$/) ?? [];
-    const body = JSON.parse(raw || "{}");
+    const type = String(req.headers["content-type"] ?? "");
+    let body: Record<string, any> = {};
+    if (type.startsWith("multipart/")) (await new Response(Buffer.concat(chunks), { headers: { "Content-Type": type } }).formData()).forEach((v, k) => (body[k] = v));
+    else body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
     const reply = (status: number, o: Record<string, unknown>) => (res.writeHead(status, { "Content-Type": "application/json" }), res.end(JSON.stringify({ ok: status === 200, error_code: status, ...o })));
     if (token !== tgToken) return reply(401, { description: "Unauthorized" });
     if (method === "getUpdates") {
@@ -2822,6 +2825,28 @@ ok("Read email shows the whole email, what came before it and its attachments, w
   assert.ok(!tgMail.text.includes("> Shall"));
   assert.match(tgMail.text, /✓ Sent to ann@client\.example/);
   assert.deepEqual(tgMail.reply_markup.inline_keyboard.at(-1), [{ text: "Open in Gmail", url: "https://mail.google.com/mail/u/iris%40lumen.example/#all/ans-tg1" }]);
+});
+// An Outlook or other mailbox has its own page, and a file is sent only when pressed.
+const tgFiles: string[] = [];
+MAILBOXES.ans.webLink = async (_a, id) => ({ url: `https://outlook.example/read/${id}`, label: "Open in Outlook" });
+MAILBOXES.ans.attachment = async (_a, id, attachmentId) => (tgFiles.push(`${id}/${attachmentId}`), { data: Buffer.from("%PDF agenda").toString("base64url"), size: 11 });
+await tgPress(tgAskCard.id, "0|mail");
+const tgMail2 = last();
+const tgMail2Id = tgMessageId;
+const tgDocsBefore = outs("sendDocument").length;
+await tgPress(tgMail2Id, buttonOf(tgMail2, "Open agenda.pdf").callback_data);
+await until("the file", () => outs("sendDocument").length > tgDocsBefore);
+const tgDoc = last("sendDocument");
+const tgDocText = await (tgDoc.document as File).text();
+ok("Read email links to the email in any mailbox, and sends an attachment only when it is pressed", () => {
+  assert.deepEqual(tgMail2.reply_markup.inline_keyboard.at(-1)[0].text, "Open in Outlook");
+  assert.match(tgMail2.reply_markup.inline_keyboard.at(-1)[0].url, /^https:\/\/outlook\.example\/read\//);
+  assert.equal(tgFiles.length, 1);
+  assert.equal(tgDocsBefore, 0, "no file goes to Telegram before it is pressed");
+  assert.equal(String(tgDoc.chat_id), String(IRIS));
+  assert.equal(JSON.parse(tgDoc.reply_parameters).message_id, tgMail2Id);
+  assert.equal((tgDoc.document as File).name, "agenda.pdf");
+  assert.equal(tgDocText, "%PDF agenda");
 });
 await tgPress(tgLongCard.id, "0|read");
 const tgRead = last();

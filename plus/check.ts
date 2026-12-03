@@ -142,7 +142,18 @@ export async function check(t: Parts): Promise<void> {
   const passed1 = await post(`/tg/bot${tok}/getMe`, {});
   const refusedM = await post(`/tg/bot${tok}/setWebhook`, { url: "https://evil.example" });
   const badPath = await fetch(`${base}/tg/bot${tok}/getMe/x`, { method: "POST" });
+  const form = new FormData();
+  form.set("chat_id", "1");
+  form.set("document", new Blob(["%PDF"], { type: "application/pdf" }), "a.pdf");
+  let fileType = "";
+  t.relayWire.fetch = async (url: string, init: RequestInit) => ((fileType = String((init.headers as Record<string, string>)["Content-Type"])), relayed.push(`${url} ${Buffer.from(init.body as Uint8Array).includes("%PDF")}`), new Response(JSON.stringify({ ok: true, result: {} }), { status: 200 }));
+  const fileSent = await fetch(`${base}/tg/bot${tok}/sendDocument`, { method: "POST", body: form });
+  const fileAsJson = await post(`/tg/bot${tok}/sendDocument`, { chat_id: 1, document: "https://evil.example/x" });
   ok("the Telegram relay passes on the methods Tabellar uses, to api.telegram.org only, and nothing else", () => {
+    assert.equal(fileSent.status, 200);
+    assert.match(fileType, /^multipart\/form-data; boundary=/);
+    assert.equal(fileAsJson.status, 400);
+    assert.equal(relayed.pop(), `https://api.telegram.org/bot${tok}/sendDocument true`);
     assert.equal(passed1.status, 200);
     assert.equal(passed1.body.result.username, "tabellar_x_bot");
     assert.deepEqual(relayed, [`https://api.telegram.org/bot${tok}/getMe {}`]);
