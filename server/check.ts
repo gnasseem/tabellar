@@ -2750,7 +2750,7 @@ await telegram.idle();
 const tgOut = sentFrom(tgFrom);
 const tgHead = tgOut[0].body;
 const cardOf = (word: string): Record<string, any> => {
-  const c = tgOut.find((x) => x.body.text.includes(word));
+  const c = tgOut.slice(1).find((x) => x.body.text.includes(word));
   assert.ok(c, `no card with "${word}"`);
   return { ...c.body, id: c.id };
 };
@@ -2761,15 +2761,16 @@ ok("the Brief goes out as one message and a card per decision with its own answe
   assert.equal(tgOut.length, 4);
   assert.match(tgHead.text, /^3 decisions wait for you/);
   assert.deepEqual(labels(tgHead), []);
-  assert.deepEqual(labels(tgAskCard), ["Send: Yes", "Send: No", "Discard"]);
-  assert.deepEqual(labels(tgLongCard), ["Show the whole reply", "Discard"]);
+  assert.deepEqual(labels(tgAskCard), ["Send: Yes", "Send: No", "Discard", "Read email", "Rewrite", "Forward"]);
+  assert.deepEqual(labels(tgLongCard), ["Show the whole reply", "Discard", "Read email", "Rewrite", "Forward"]);
   assert.deepEqual(labels(tgTodoCard), ["Mark done", "Move to tomorrow", "Move to next week"]);
   assert.equal(tgHead.disable_notification, undefined);
   for (const c of tgOut.slice(1)) assert.equal(c.body.disable_notification, true);
   for (const c of tgOut) for (const b of buttons(c.body)) assert.ok(Buffer.byteLength(b.callback_data) <= 64, b.callback_data);
 });
 ok("a card shows who, the summary, the decision and the text its answers send, as it is; a longer text has Show instead of Send", () => {
-  assert.match(tgAskCard.text, /^Ann Lee\nAsks to meet on Thursday at 3\.\nSend the reply Tabellar wrote\?\n/);
+  assert.deepEqual(tgHead.text.split("\n").slice(2).map((l: string) => l.replace(/^\d\. /, "")).sort(), ["Ann Lee, Figures: reply ready to send", "Ann Lee, Thursday: reply ready to send", "To do: Pay the deposit <b>now</b>"]);
+  assert.match(tgAskCard.text, /^Ann Lee\nThursday · \d+:\d\d [AP]M, 1h ago\nAsks to meet on Thursday at 3\.\nSend the reply Tabellar wrote\?\n/);
   assert.match(tgAskCard.text, /To ann@client\.example: Hi Ann, Yes: Thursday at 3 works for me\. No: I can't make Thursday\. Best, Iris/);
   assert.ok(!tgLongCard.text.includes("second sheet"));
   assert.ok(tgTodoCard.text.includes("Pay the deposit <b>now</b>"));
@@ -2804,8 +2805,23 @@ ok("a press answers its card once, Undo brings it back, and the card says when i
   assert.ok(buttonOf(tgBack, "Send: Yes"));
   assert.equal(sent.length, tgSentBefore + 1);
   assert.equal(htmlToText(sent.at(-1)!.html!), "Hi Ann,\n\nI can't make Thursday.\n\nBest,\nIris");
-  assert.deepEqual(labels(tgAfter), [], "no buttons left on the card");
+  assert.deepEqual(labels(tgAfter), ["Read email"], "nothing left to answer, the email still there to read");
   assert.equal(tgAfter.message_id, tgAskCard.id);
+});
+// Read email: the whole of it with what it quotes cut, what came before in the
+// thread, its attachments by name, and the mailbox's own page.
+await ansMail("tg1-before", { thread_id: "ans-tg1", subject: "Thursday", label_ids: ["SENT"], sender: "Iris Vale <iris@lumen.example>", sender_email: "iris@lumen.example", snippet: "Shall we meet this week?", received_at: new Date(Date.now() - 2 * 86_400_000).toISOString() });
+await db.from("emails").update({ body_text: "Hi Iris,\n\nCan we meet on Thursday at 3? The agenda is attached.\n\nAnn\n\nOn Mon, Iris Vale <iris@lumen.example> wrote:\n> Shall we meet this week?", attachments: [{ filename: "agenda.pdf", mime_type: "application/pdf", size: 52_000, attachment_id: "1" }] }).eq("id", tgAsk);
+await db.from("accounts").update({ provider: "gmail" }).eq("id", ansAccount!.id);
+await tgPress(tgAskCard.id, "0|mail");
+const tgMail = last();
+await db.from("accounts").update({ provider: "ans" }).eq("id", ansAccount!.id);
+ok("Read email shows the whole email, what came before it and its attachments, with a link to it in Gmail", () => {
+  assert.match(tgMail.text, /^Ann Lee\nFrom Ann Lee <ann@client\.example>\nTo iris@lumen\.example\n.+\nSubject: Thursday\nAttached: agenda\.pdf \(51 KB\)/);
+  assert.match(tgMail.text, /Can we meet on Thursday at 3\? The agenda is attached\.\n\nAnn\n\nEarlier in this thread\nYou, [^\n]+: Shall we meet this week\?/);
+  assert.ok(!tgMail.text.includes("> Shall"));
+  assert.match(tgMail.text, /✓ Sent to ann@client\.example/);
+  assert.deepEqual(tgMail.reply_markup.inline_keyboard.at(-1), [{ text: "Open in Gmail", url: "https://mail.google.com/mail/u/iris%40lumen.example/#all/ans-tg1" }]);
 });
 await tgPress(tgLongCard.id, "0|read");
 const tgRead = last();
@@ -2824,7 +2840,7 @@ const tgForged = await tgPress(tgTodoCard.id, "0|0.000000000000");
 const tgOld = await tgPress(9999, "0|0.000000000000");
 const tgGone = outs("editMessageText").filter((c) => c.body.message_id === tgLongCard.id).at(-1)!.body;
 ok("the same line in another message moves along; a button that is not there does nothing", () => {
-  assert.ok(labels(tgGone).every((b) => b === "Undo"));
+  assert.ok(labels(tgGone).every((b) => b === "Undo" || b === "Read email"), labels(tgGone).join(", "));
   assert.match(tgForged!, /changed after you saw it/);
   assert.match(tgOld!, /too old/);
 });
@@ -2866,8 +2882,36 @@ tellAll({ title: "Ann Lee", subtitle: "Reply draft ready", body: "Asks which roo
 await telegram.idle();
 const tgNote = last();
 ok("new mail comes with its answers", () => {
-  assert.equal(tgNote.text, "Ann Lee\nAsks which room.\nSend the reply Tabellar wrote?\nTo ann@client.example: Hi Ann, Room 4. Best, Iris");
-  assert.deepEqual(buttons(tgNote).map((b) => b.text), ["Send reply", "Discard"]);
+  assert.match(tgNote.text, /^Ann Lee\nRoom · [^\n]+\nAsks which room\.\nSend the reply Tabellar wrote\?\nTo ann@client\.example: Hi Ann, Room 4\. Best, Iris$/);
+  assert.deepEqual(buttons(tgNote).map((b) => b.text), ["Send reply", "Discard", "Read email", "Rewrite", "Forward"]);
+});
+const tgNoteId = tgMessageId;
+await tgPress(tgNoteId, buttonOf(tgNote, "Rewrite").callback_data);
+const tgAsked = last();
+const tgPrompt = ((await db.from("telegram").select("messages").single()).data!.messages as { id: number; prompt?: string; lines: { key: string }[] }[]).find((m) => m.id === tgMessageId);
+ok("Rewrite asks for the user's own words as a reply to it, kept with the draft it is about", () => {
+  assert.match(tgAsked.text, /^How should the reply to Ann Lee change\?/);
+  assert.equal(tgAsked.reply_markup.force_reply, true);
+  assert.equal(tgPrompt?.prompt, "reply");
+  assert.equal(tgPrompt?.lines[0].key, `draft:${tgRoom}`);
+});
+await tgPress(tgNoteId, buttonOf(tgNote, "Forward").callback_data);
+const tgFwdAsk = last();
+const tgFwdId = tgMessageId;
+tgGive({ message: { message_id: 2, from: { id: IRIS }, chat: { id: IRIS, type: "private" }, text: "Zed Quill: can you take this?", reply_to_message: { message_id: tgFwdId } } });
+await until("who it goes to", () => /^Say who it goes to/.test(last().text));
+await db.from("emails").update({ body_text: "Room options are on this page.", body_html: '<p>Room options are <a href="https://rooms.example/list?a=1&amp;b=2">on this page</a>.</p>' }).eq("id", tgNew);
+await tgPress(tgNoteId, "0|mail");
+const tgLinked = last();
+ok("an email read in Telegram keeps its links pressable on their own words", () => {
+  const l = tgLinked.entities.find((x: { type: string }) => x.type === "text_link");
+  assert.ok(l, tgLinked.text);
+  assert.equal(tgLinked.text.slice(l.offset, l.offset + l.length), "on this page");
+  assert.equal(l.url, "https://rooms.example/list?a=1&b=2");
+});
+ok("Forward asks who and with what note, and never guesses at someone the user has not written to", () => {
+  assert.match(tgFwdAsk.text, /^Forward Ann Lee's email to whom, and with what note\?/);
+  assert.equal(tgFwdAsk.reply_markup.force_reply, true);
 });
 await db.from("draft_emails").delete().eq("id", tgRoom);
 await db.from("profiles").update({ autonomy_level: "autopilot" }).eq("id", ansUser);
@@ -2891,7 +2935,8 @@ await letGo();
 await until("the Autopilot message to say so", () => /Sent to ann/.test(last("editMessageText").text));
 await telegram.idle();
 ok("an Autopilot reply comes with its text and Cancel while its window is open, and says when it went", () => {
-  assert.equal(tgAutoNote.text, "Autopilot replies in 5 min\n\nAnn Lee\nAuto tg4\nTo ann@client.example: Hi Ann, Yes. Iris");
+  assert.match(tgAutoNote.text, /^Autopilot replies in 5 min\n\nAnn Lee\nAuto tg4 · [^\n]+\nTo ann@client\.example: Hi Ann, Yes\. Iris$/);
+  assert.deepEqual(labels(tgAutoNote), ["Cancel the send", "Read email"]);
   assert.equal(tgCancel, "Cancelled, kept as a draft");
   assert.equal(tgAutoLeft, "cancelled");
   assert.match(tgAutoEdit, /Cancelled, kept as a draft/);
@@ -2959,7 +3004,7 @@ const tgRepliesFrom = outs().length;
 tgText("Replies");
 await until("the replies", () => sentFrom(tgRepliesFrom).some((c) => /waits? for your yes|waiting for your yes/.test(c.body.text)));
 tgText("/help");
-await until("help", () => /Reply to a message about an email/.test(last().text));
+await until("help", () => /Read email shows the whole email/.test(last().text));
 const tgHelp = last();
 tgText("Remember that I never take calls before 10");
 await until("kept", () => /^Kept:/.test(last().text));

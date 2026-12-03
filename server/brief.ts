@@ -229,7 +229,7 @@ export async function brief(userId: string, { all: every = false } = {}): Promis
     const at = place.get(String(e.id));
     if (listed.has(String(e.id)) || at === "out" || (at !== "first" && !matters(e.sender_email))) continue;
     const p = (Array.isArray(e.email_processed) ? e.email_processed[0] : e.email_processed) as Row | null;
-    all.push({ key: `read:${e.id}`, kind: "read", who: displayName(e.sender as string, String(e.sender_email ?? "")), text: "Unread, from someone who matters", about: String(p?.summary || ""), subject: String(e.subject || "(no subject)"), email_id: String(e.id), id: String(e.id), rank: 2.5, at: String(e.received_at) });
+    all.push({ key: `read:${e.id}`, kind: "read", who: displayName(e.sender as string, String(e.sender_email ?? "")), text: "Unread, from someone you marked as most important", about: String(p?.summary || ""), subject: String(e.subject || "(no subject)"), email_id: String(e.id), id: String(e.id), rank: 2.5, at: String(e.received_at) });
   }
   // Mail that asks the user, with nothing made for it: no draft (they deal with
   // it themselves, or Tabellar was told to only tell them), not answered in its
@@ -253,7 +253,7 @@ export async function brief(userId: string, { all: every = false } = {}): Promis
     if (p?.calendar || actedOn.has(String(e.id)) || askedIn.has(thread) || (lastSent.get(thread) ?? "") > String(e.received_at) || statusOnly(`${e.subject ?? ""}\n${p?.summary ?? ""}`)) continue;
     askedIn.add(thread);
     listed.add(String(e.id));
-    all.push({ key: `asks:${e.id}`, kind: "asks", who: displayName(e.sender as string, String(e.sender_email ?? "")), text: "Answer it yourself, or have Tabellar draft a reply?", about: String(p?.summary || ""), subject: String(e.subject || "(no subject)"), email_id: String(e.id), id: String(e.id), rank: matters(e.sender_email) ? 2 : 3.2, at: String(e.received_at) });
+    all.push({ key: `asks:${e.id}`, kind: "asks", who: displayName(e.sender as string, String(e.sender_email ?? "")), text: "Waits for your answer; nothing is drafted yet", about: String(p?.summary || ""), subject: String(e.subject || "(no subject)"), email_id: String(e.id), id: String(e.id), rank: matters(e.sender_email) ? 2 : 3.2, at: String(e.received_at) });
   }
   for (const n of all) if (n.email_id && place.get(n.email_id) === "first") n.rank = -1;
   // A bare address is a person's or company's name where one is known.

@@ -534,14 +534,69 @@ async function proof(userId: string): Promise<Line | null> {
 export async function emailOfKey(userId: string, key: string): Promise<string | null> {
   const [kind, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
   const of = async (table: string) => ((await db.from(table).select("email_id").eq("id", id).eq("user_id", userId).maybeSingle()).data?.email_id as string | null) ?? null;
-  if (kind === "read" || kind === "back" || kind === "asks") return id;
+  if (kind === "read" || kind === "back" || kind === "asks" || kind === "news") return id;
   if (kind === "question") return of("questions");
-  if (kind === "draft") return of("draft_emails");
+  // A forward is about the email it hands on.
+  if (kind === "draft") {
+    const { data } = await db.from("draft_emails").select("email_id, forward").eq("id", id).eq("user_id", userId).maybeSingle();
+    return (data?.email_id as string | null) ?? ((data?.forward as Row | null)?.email_id as string | undefined) ?? null;
+  }
   if (kind === "act") return of("action_log");
   if (kind === "sending") return of("scheduled_emails");
   if (kind === "meeting") return of("meetings");
   if (kind === "todo") return of("todos");
   return null;
+}
+
+// Who an email is handed on to, from the user's words: an address in them,
+// else someone the user has written to whose name the words begin with
+// ("Sam: can you take this", "to Sam Lee, ..."). Never a guess between two.
+async function recipientIn(userId: string, words: string): Promise<{ address: string; name: string; note: string }> {
+  const typed = words.match(/[\w.+'-]+@[\w-]+(?:\.[\w-]+)+/)?.[0];
+  if (typed) return { address: typed.toLowerCase(), name: "", note: words.replace(typed, "").replace(/^\W*(?:to\s+)?\W*/i, "").trim() };
+  const lead = words.replace(/^\s*(?:please\s+)?(?:forward|send|hand)?\s*(?:(?:this|it)\s+)?(?:on\s+)?(?:to\s+)?/i, "");
+  const [{ data: contacts }, { data: people }] = await Promise.all([
+    db.from("contacts").select("email, name").eq("user_id", userId),
+    db.from("senders").select("address, name").eq("user_id", userId).gt("sent_to", 0),
+  ]);
+  const known = [...((contacts ?? []) as Row[]).map((c) => ({ address: String(c.email).toLowerCase(), name: String(c.name ?? "") })), ...((people ?? []) as Row[]).map((p) => ({ address: String(p.address).toLowerCase(), name: String(p.name ?? "") }))].filter((k) => k.name && k.address.includes("@"));
+  const low = lead.toLowerCase();
+  const starts = (n: string) => low.startsWith(n) && !/[\p{L}\p{N}]/u.test(low.charAt(n.length));
+  // The longest name the words begin with: "Sam Lee" before "Sam".
+  for (const take of ["full", "first"] as const) {
+    const hits = known.filter((k) => starts((take === "full" ? k.name : k.name.split(/\s+/)[0]).toLowerCase()));
+    const addresses = [...new Set(hits.map((k) => k.address))];
+    if (addresses.length > 1) throw said(`Which one: ${addresses.slice(0, 4).join(", ")}? Write the address.`, 409);
+    if (addresses.length === 1) {
+      const k = hits[0];
+      const named = take === "full" ? k.name : k.name.split(/\s+/)[0];
+      return { address: k.address, name: k.name, note: lead.slice(named.length).replace(/^[\s,:;.-]+/, "").trim() };
+    }
+  }
+  throw said("Say who it goes to: their address, or the name of someone you have written to.", 409);
+}
+
+// An email handed on, with a note written from the user's words; it waits as
+// a draft for their yes, like a reply.
+export async function forwardInWords(userId: string, emailId: string, words: string): Promise<string> {
+  const { data: e } = await db.from("emails").select("*").eq("id", emailId).eq("user_id", userId).maybeSingle();
+  if (!e) throw said("That email is no longer in Tabellar", 404);
+  const to = await recipientIn(userId, words);
+  if (!modelConfigured()) throw said("No AI model is set up, so nothing can be written", 409);
+  const account = (await accountById(userId, e.account_id as string | null)) ?? (await defaultAccount(userId));
+  const subject = /^fwd?:/i.test(String(e.subject ?? "")) ? String(e.subject) : `Fwd: ${e.subject ?? ""}`;
+  const { text, from: writtenFrom } = await writeTo(userId, { to: to.name ? `${to.name} <${to.address}>` : to.address, intent: to.note || "Hand this on in a line, with nothing asked of them that the user did not say.", forward: { subject: String(e.subject ?? ""), from: String(e.sender || e.sender_email || ""), body: String(e.body_text || e.snippet || "") } });
+  const mine = () => db.from("draft_emails").select("id, forward").eq("user_id", userId).is("email_id", null);
+  const had = new Set(((await mine()).data ?? []).map((r) => String(r.id)));
+  const outcome = await act(
+    userId,
+    { kind: "draft", emailId, summary: `Draft a forward to ${to.address}`, detail: { to: [to.address], subject, body: text, writtenFrom, forward: { email_id: emailId }, accountId: account?.id ?? null, from: account ? replyFrom(account, e as { recipients?: string | null }) : null } },
+    { ...(await engineSettings(userId)), source: "assistant" },
+  );
+  if (outcome !== "done") throw said((await engineSettings(userId)).paused ? "Tabellar is paused" : "The forward could not be kept");
+  const made = ((await mine()).data ?? []).find((r) => !had.has(String(r.id)) && (r.forward as Row | null)?.email_id === emailId);
+  if (!made) throw said("The forward could not be kept");
+  return `draft:${made.id}`;
 }
 
 // What the user wants to say to an email, written as a reply in their
