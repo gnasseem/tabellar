@@ -13,9 +13,10 @@ export const SCOPES = [
   "openid",
   "email",
   "profile",
+  // Reading, labels, archive, drafts and sending; no permanent delete.
   "https://www.googleapis.com/auth/gmail.modify",
-  "https://www.googleapis.com/auth/gmail.compose",
-  "https://www.googleapis.com/auth/calendar",
+  // The calendars the user may see (free times, a person's zone); events on their own.
+  "https://www.googleapis.com/auth/calendar.readonly",
   "https://www.googleapis.com/auth/calendar.events",
   "https://www.googleapis.com/auth/contacts.readonly",
   "https://www.googleapis.com/auth/contacts.other.readonly",
