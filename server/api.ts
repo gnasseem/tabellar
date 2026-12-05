@@ -114,6 +114,18 @@ export async function handleApi(req: Request, path: string): Promise<Response> {
       return json({ copied: true });
     }
 
+    // ── POST /invitation/accept: the invitation an email is for, accepted
+    // (invites.ts); else the link to open ───────────────────────────────────
+    if (path === "/invitation/accept" && req.method === "POST") {
+      const { email_id } = (await req.json().catch(() => ({}))) as { email_id?: unknown };
+      const { data: e } = await db.from("emails").select("id, quick").eq("id", String(email_id ?? "")).eq("user_id", userId).maybeSingle();
+      const link = (e?.quick as { link?: { url: string; label: string } } | null)?.link;
+      if (!e || link?.label !== "Accept invitation") return json({ error: "That email has no invitation" }, 404);
+      const r = await (await import("./invites.ts")).acceptInvite(link.url);
+      if (r.done) await setMailState(userId, [String(e.id)], { read: true, archived: true }).catch(() => {});
+      return json({ ...r, url: link.url });
+    }
+
     // ── POST /fetch-emails ─────────────────────────────────────────────────
     if (path === "/fetch-emails" && req.method === "POST") {
       let body: { initial?: boolean } = {};

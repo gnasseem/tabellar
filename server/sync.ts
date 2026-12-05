@@ -111,7 +111,7 @@ export async function storeInbox(userId: string, account: Account, rawEmails: Em
     }));
     const { data, error } = await db.from("emails").insert(rows).select("id");
     if (error) throw new Error(error.message);
-    stored.push(...rows);
+    stored.push(...rows.map((r, k) => ({ ...r, id: String((data ?? [])[k]?.id ?? "") })));
     inserted.push(...((data ?? []) as { id: string }[]).map((e) => e.id));
   }
 

@@ -12,6 +12,7 @@
 // Every answer can be taken back for ten minutes (a send until it goes out),
 // and the line is there again. How is kept in memory; a restart forgets it.
 
+import { membersOf, mattersOf } from "./matters.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { db } from "./db.ts";
 import { act, approve, confirmMeeting, dismiss, engineSettings, setMailState, unapprove, undo as undoAction } from "./actions.ts";
@@ -80,7 +81,10 @@ export async function answer(userId: string, key: string, pick: string, { progra
     const i = line.choices.findIndex((_, n) => pickOf(key, line, n) === pick);
     if (i < 0) throw said("This changed after you saw it. Look again.");
     if (program && forUser(line.choices[i])) throw said("That is the user's own to answer, in Tabellar", 403);
+    const about = key.startsWith("wait:") ? null : await emailOfKey(userId, key).catch(() => null);
     const done = await line.choices[i].run();
+    // Answered: the email (and the rest of its matter) has been seen to.
+    if (about) void readAll(userId, about).catch((e) => console.error("[answers] marking read:", (e as Error).message));
     for (const [id, u] of undos) if (u.until < Date.now()) undos.delete(id);
     const id = done.undo ? randomUUID() : null;
     if (id) undos.set(id, { run: done.undo!, until: Date.now() + (done.ms ?? UNDO_MS) + 1000 });
@@ -97,6 +101,13 @@ export async function undoAnswer(id: string): Promise<{ said?: string }> {
   if (!u || u.until < Date.now()) throw said("Too late to undo that");
   const out = await u.run();
   return typeof out === "string" ? { said: out } : {};
+}
+
+async function readAll(userId: string, emailId: string): Promise<void> {
+  const matter = (await mattersOf([emailId])).get(emailId);
+  const ids = matter ? await membersOf(userId, matter) : [emailId];
+  const { data } = await db.from("emails").select("id").eq("user_id", userId).eq("is_read", false).in("id", ids);
+  if (data?.length) await setMailState(userId, data.map((e) => String(e.id)), { read: true });
 }
 
 async function lineOf(userId: string, key: string): Promise<Line | null> {
@@ -283,9 +294,12 @@ async function dayAhead(userId: string, days: number): Promise<{ day: string; mo
 async function todo(userId: string, id: string): Promise<Line | null> {
   const { data: t } = await db.from("todos").select("*").eq("id", id).eq("user_id", userId).eq("is_completed", false).maybeSingle();
   if (!t) return null;
+  // The other open todos of its matter (matters.ts) go with it: one task, said twice.
+  const matter = t.email_id ? (await mattersOf([String(t.email_id)])).get(String(t.email_id)) : undefined;
+  const twins = matter ? (((await db.from("todos").select("id, due").eq("user_id", userId).eq("is_completed", false).in("email_id", await membersOf(userId, matter))).data ?? []) as Row[]).filter((x) => x.id !== id) : [];
   const set = async (patch: Row, words: string): Promise<Done> => {
-    await db.from("todos").update(patch).eq("id", id);
-    return { said: words, undo: () => Promise.resolve(db.from("todos").update({ is_completed: false, due: t.due }).eq("id", id)) };
+    await db.from("todos").update(patch).in("id", [id, ...twins.map((x) => String(x.id))]);
+    return { said: words, undo: async () => void (await Promise.all([t, ...twins].map((x) => db.from("todos").update({ is_completed: false, due: x.due }).eq("id", x.id)))) };
   };
   return {
     to: "",

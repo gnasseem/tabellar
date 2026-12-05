@@ -22,11 +22,12 @@
 // sent as it is, never as markup, and links in it are not fetched.
 
 import { randomBytes, randomInt } from "node:crypto";
-import { answer, emailOfKey, forwardInWords, options, replyInWords, undoAnswer } from "./answers.ts";
+import { answer, emailOfKey, forwardInWords, options, replyInWords, undoAnswer, type Options } from "./answers.ts";
 import { askTabellar } from "./ask.ts";
 import { brief, briefSettings, type Brief, type NeedItem, type WaitingItem } from "./brief.ts";
 import { inLine } from "./choices.ts";
-import { dismiss } from "./actions.ts";
+import { dismiss, setMailState } from "./actions.ts";
+import { acceptInvite } from "./invites.ts";
 import { discardDrafts } from "./drafts.ts";
 import { htmlToText } from "./mime.ts";
 import { splitQuoted } from "./writing.ts";
@@ -58,13 +59,15 @@ const KEYS = { keyboard: [[{ text: "Brief" }, { text: "Today" }], [{ text: "Repl
 const HELP = [
   "Here is what you can do:",
   "• Brief, Today, Replies, Waiting: the buttons below.",
-  "• Each thing that needs you comes as its own message, with who, the subject, when it came and what it says; press a button under it to do it there. Undo takes it back.",
+  "• The Brief is one message: what to decide, then your to-do list. Each line has its answer (Send, Done, ✓) and More, which shows the whole thing. Undo takes it back.",
+  "• Mail that needs you comes as two lines, who and what they want, with the answer under it. More opens it there.",
+  "• An invitation (GitHub and the like) comes with Accept and Ignore.",
   "• Read email shows the whole email and what came before it in the thread.",
   "• Reply (or Rewrite, under a draft) asks what to say: answer in a few words (\"Thursday works, send the deck\") and Tabellar writes it in your style for your yes. Forward hands it on: start with their name (\"Sam: can you take this by Friday?\").",
   "• Or reply to any message about an email: words are what to answer, a question (\"what is the deadline?\") is answered from the email, \"forward to Sam ...\" hands it on.",
   "• /news is what came in that is worth knowing, /handled what Tabellar dealt with without you.",
   "• Write anything else to ask about your mail: \"what did Sam send this week?\", \"draft a note to Lee about the budget\".",
-  "• \"Remember ...\" keeps something for good. \"From now on ...\" makes an automation.",
+  "• \"Remember ...\" keeps something for good. \"From now on ...\" makes an automation. \"Stop showing who I wait on\" changes the Brief.",
   "• /pause stops everything, /resume starts it again.",
 ].join("\n");
 const QUOTE = 300; // the longest text shown in a list
@@ -80,11 +83,14 @@ type Row = Record<string, any>;
 // line in its place, `said` what was answered, `queued` the send it became.
 // `email` is the email it is about (for someone who owes an answer, the one
 // the user sent), shown with its subject and time; `mail` shows its whole text.
-type Line = { key: string; who: string; text: string; about: string; email?: string | null; mail?: boolean; full?: boolean; hide?: boolean; was?: string; said?: string; undo?: string | null; queued?: string | null };
+type Line = { key: string; who: string; text: string; about: string; email?: string | null; mail?: boolean; full?: boolean; hide?: boolean; was?: string; said?: string; undo?: string | null; queued?: string | null; short?: boolean; section?: string; also?: string; link?: string; due?: string };
 // `more` are buttons under the whole message (the Brief's What came in);
 // `prompt` is a question waiting for the user's words about its line (what to
 // reply, or who to hand it on to), never redrawn.
-type Message = { id: number; title: string; head: string; lines: Line[]; tail: string; show?: boolean; more?: { text: string; data: string }[]; prompt?: "reply" | "forward" };
+// A message with more than one line (or `list`) is a list: a line each, one
+// or two buttons each, More for the whole card. One line `short` is a card
+// that says who and what in two lines, with More to open it in place.
+type Message = { id: number; title: string; head: string; lines: Line[]; tail: string; show?: boolean; more?: { text: string; data: string }[]; prompt?: "reply" | "forward"; list?: boolean };
 type State = { user_id: string; bot: string; token_ref: string; chat: number | null; who: string | null; code: string | null; code_until: string | null; next: number; messages: Message[]; relay: boolean };
 
 const fail = (message: string, status = 400) => Object.assign(new Error(message), { status });
@@ -428,10 +434,139 @@ function rows(buttons: Row[]): Row[][] {
   return out;
 }
 
+// ── Short ───────────────────────────────────────────────────────────────────
+
+// Answers that put something away are never the one button a line gets.
+const LETS_GO = /^(discard|dismiss|drop|delete|not now|no\b.*|tomorrow|next week|cancel|in \d+ days)$/i;
+const KIND_WORDS_SHORT: Record<string, string> = { draft: "reply ready", act: "waits for your yes", meeting: "meeting to confirm", question: "question", back: "back from snooze", read: "unread", asks: "asks you", proof: "Autopilot", wait: "you wait", sending: "sending", news: "" };
+const kindOf = (l: Line) => l.key.slice(0, l.key.indexOf(":"));
+const dueWords = (due: string | undefined, today: string) =>
+  !due ? "" : due < today ? "overdue" : due === today ? "today" : new Date(`${due}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
+
+// The answers a short line offers: what it is for, and what would be sent
+// only when it is there to read.
+function picksOf(key: string, o: Options, shown: boolean, most: number): Options["options"] {
+  const may = o.options.filter((x) => x.sends === undefined || shown);
+  // What is about to go out is stopped from here.
+  if (key.startsWith("sending:")) return may.slice(0, most);
+  // A reply with choices offers each.
+  const choices = may.filter((x) => x.sends !== undefined);
+  if (choices.length > 1) return choices.slice(0, Math.max(most, 2));
+  return may.filter((x) => !LETS_GO.test(x.label)).slice(0, most);
+}
+// A button's words: a choice of a reply says what it sends.
+const pickLabel = (key: string, o: Options, x: Options["options"][number]) =>
+  x.sends === undefined ? spoken(key, x.label) : o.options.filter((y) => y.sends !== undefined).length > 1 ? `Send: ${x.label}` : "Send";
+
+// A list: what needs the user, a line each, under its heading. Todos are
+// ticked off with ✓ and their link is on their words.
+async function renderList(userId: string, m: Omit<Message, "id">): Promise<Row> {
+  let text = "";
+  const entities: Row[] = [];
+  const keys: Row[][] = [];
+  const ticks: Row[] = [];
+  const put = (words: string, type?: string, extra: Row = {}) => {
+    if (type && words) entities.push({ type, offset: text.length, length: words.length, ...extra });
+    text += words;
+  };
+  const gap = () => text && put("\n\n");
+  if (m.title) put(m.title, "bold");
+  if (m.head) (gap(), put(clip(m.head, 1_200)));
+  const today = wallClock(timeZone(await profileOf(userId))).day;
+  let section: string | undefined;
+  for (const [i, l] of m.lines.entries()) {
+    const n = i + 1;
+    if (l.section !== section || i === 0) {
+      gap();
+      if (l.section) (put(l.section, "bold"), put("\n"));
+      section = l.section;
+    } else put("\n");
+    const kind = kindOf(l);
+    const o = l.said ? null : kind === "news" ? null : await options(userId, l.key);
+    if (kind === "todo") {
+      put(`${l.said ? "✓" : "☐"} `);
+      const words = clip(line1(l.text), 90);
+      if (l.link && /^https:\/\//.test(l.link)) put(words, "text_link", { url: l.link });
+      else put(words, l.said ? "strikethrough" : undefined);
+      const meta = [dueWords(l.due, today), l.who, l.also].filter(Boolean).join(" · ");
+      if (meta) put(` · ${meta}`, "italic");
+      if (!l.said && o) {
+        const done = o.options.find((x) => x.label === "Done");
+        if (done) ticks.push({ text: `✓ ${n}`, callback_data: `${i}|${done.pick}` });
+      } else if (l.undo) ticks.push({ text: `Undo ${n}`, callback_data: `${i}|undo` });
+      continue;
+    }
+    put(`${n}. `);
+    if (l.who) put(clip(l.who, 40), "bold");
+    const tag = [KIND_WORDS_SHORT[kind] ?? "", l.also ?? ""].filter(Boolean).join(", ");
+    if (tag) put(` · ${tag}`);
+    const said = clip(line1(l.text || l.about), 150);
+    if (said) put(`\n${said}`);
+    // A reply short enough is there to read, and so to send from here.
+    const writes = !!o && (o.options.some((x) => x.sends !== undefined) || kind === "draft");
+    const shown = writes && !!o?.shows && o.shows.length <= 220;
+    if (writes && o?.shows) put(`\n${shown ? inLine(o.shows) : clip(inLine(o.shows), 110)}`, "blockquote");
+    else if (kind === "question" && o?.shows) put(`\n${clip(line1(o.shows.split("\n")[0]), 160)}`, "italic");
+    const row: Row[] = [];
+    if (l.said) {
+      put(`\n✓ ${l.said}`, "italic");
+      if (l.undo) row.push({ text: `${n}. Undo`, callback_data: `${i}|undo` });
+    } else if (o) {
+      for (const x of picksOf(l.key, o, shown, kind === "question" ? 2 : 1)) row.push({ text: clip(`${n}. ${pickLabel(l.key, o, x)}`, 30), callback_data: `${i}|${x.pick}` });
+    } else if (kind !== "news") put("\nNo longer waiting", "italic");
+    if (!l.said) row.push({ text: `${n}. More`, callback_data: `${i}|more` });
+    keys.push(row);
+  }
+  for (let k = 0; k < ticks.length; k += 4) keys.push(ticks.slice(k, k + 4));
+  if (m.tail) (gap(), put(clip(m.tail, 600), "italic"));
+  if (m.more?.length) keys.push(...rows(m.more.map((b) => ({ text: b.text, callback_data: b.data }))));
+  return { text: clip(text, MOST), entities: entities.filter((e) => e.offset + e.length < MOST), link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: keys } };
+}
+
+// One line as two: who and when, then what they want; the reply when it is
+// short; its answers and More, which opens the whole card in place.
+async function renderShort(userId: string, m: Omit<Message, "id">): Promise<Row> {
+  const l = m.lines[0];
+  let text = "";
+  const entities: Row[] = [];
+  const put = (words: string, type?: string) => {
+    if (type && words) entities.push({ type, offset: text.length, length: words.length });
+    text += words;
+  };
+  if (m.title) put(`${m.title}\n`, "bold");
+  const e = l.hide ? null : await mailOf(userId, l.email);
+  const tz = timeZone(await profileOf(userId));
+  const kind = kindOf(l);
+  put(clip(l.who || "Tabellar", 50), "bold");
+  const when = e?.received_at ? ago(String(e.received_at), tz) : "";
+  const tag = [when, l.also ?? ""].filter(Boolean).join(" · ");
+  if (tag) put(` · ${tag}`);
+  const what = l.text || (e?.subject ? line1(e.subject) : "");
+  if (what) put(`\n${clip(line1(what), 260)}`);
+  const o = l.said || kind === "news" ? null : await options(userId, l.key);
+  const writes = !!o && (o.options.some((x) => x.sends !== undefined) || /^(draft|sending):/.test(l.key));
+  const shown = writes && !!o?.shows && o.shows.length <= 600;
+  if (l.about && l.about !== l.text) put(`\n${clip(line1(l.about), 200)}`, "italic");
+  if (writes && o?.shows) put(`\n${shown ? o.shows.trim() : clip(inLine(o.shows), 160)}`, "blockquote");
+  const row: Row[] = [];
+  if (l.said) {
+    put(`\n✓ ${l.said}`, "italic");
+    if (l.undo) row.push({ text: "Undo", callback_data: "0|undo" });
+  } else if (o) for (const x of picksOf(l.key, o, shown, 2)) row.push({ text: clip(pickLabel(l.key, o, x), 30), callback_data: `0|${x.pick}` });
+  else if (kind !== "news") put("\nNo longer waiting", "italic");
+  row.push({ text: "More", callback_data: "0|more" });
+  const keys: Row[][] = [row];
+  const quick = (e?.quick as { link?: { url: string; label: string } } | null)?.link;
+  if (quick && !l.said) keys.push([{ text: clip(quick.label, 40), url: quick.url }]);
+  return { text: clip(text, MOST), entities: entities.filter((x) => x.offset + x.length < MOST), link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: keys } };
+}
+
 // The text with its entities and buttons. A line is as it stands now, so one
 // dealt with elsewhere says so. A message holds one line, a card: who in bold,
 // what they said, then the decision in italics and what would be sent.
 async function render(userId: string, m: Omit<Message, "id">, quote = QUOTE): Promise<Row> {
+  if (m.list || m.lines.length > 1) return renderList(userId, m);
+  if (m.lines[0]?.short) return renderShort(userId, m);
   let text = "";
   const entities: Row[] = [];
   const keys: Row[][] = [];
@@ -521,15 +656,9 @@ async function render(userId: string, m: Omit<Message, "id">, quote = QUOTE): Pr
   return { text: clip(text, MOST), entities: entities.filter((e) => e.offset + e.length < MOST), link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: keys } };
 }
 
-// A list goes as its head, then a card per line, each with its own answers;
-// only the first message of it makes the phone ring.
+// One message, whatever it holds: a list is read at a glance, and a line's
+// More opens it on its own.
 async function post(s: State, m: Omit<Message, "id">, quiet = false): Promise<void> {
-  if (m.lines.length > 1) {
-    const head = !!(m.title || m.head || m.tail || m.show);
-    if (head) await post(s, { ...m, lines: [] }, quiet);
-    for (const [i, l] of m.lines.entries()) await post(s, { title: "", head: "", lines: [l], tail: "" }, quiet || head || i > 0);
-    return;
-  }
   const sent = await call(s, "sendMessage", { chat_id: s.chat, ...(await render(s.user_id, m)), ...(quiet ? { disable_notification: true } : {}) });
   refused = null;
   if (m.lines.length) await keep(s, { messages: [...s.messages, { ...m, id: sent.message_id }].slice(-KEPT) });
@@ -587,16 +716,13 @@ async function lineOf(userId: string, n: NeedItem, tz: string, today: string, su
     : n.kind === "todo" ? `To do: ${n.text}${due}${n.link ? `\n${n.link}` : ""}`
     : n.text;
   const email = n.email_id;
-  if (said) return { key: n.key, who, text: line1(said), about: n.kind === "todo" ? decision : line1(decision), email };
-  return { key: n.key, who, text: n.kind === "todo" ? decision : line1(decision), about: !email && n.subject ? line1(n.subject) : "", email };
-}
-
-// One line of the Brief's list: who, about what, what is to be decided.
-const KIND_WORDS: Record<string, string> = { reply: "reply ready to send", forward: "forward ready to send", approve: "waits for your yes", meeting: "meeting to confirm", question: "a question for you", back: "back from snooze", read: "unread", asks: "needs your answer", proof: "a choice about Autopilot" };
-function listed(n: NeedItem, today: string): string {
-  if (n.kind === "todo") return `To do: ${clip(line1(n.text), 70)}${n.due && n.due < today ? ", overdue" : ""}`;
-  const who = n.who === "Todo" || n.who === "Tabellar" ? "" : n.who;
-  return [who, n.subject && n.subject !== "(no subject)" ? clip(line1(n.subject), 50) : ""].filter(Boolean).join(", ") + `: ${KIND_WORDS[n.kind] ?? clip(line1(n.text), 60)}`;
+  const others = [...new Set((n.also ?? []).map((a) => a.who).filter((w) => w && w !== n.who))];
+  const extra = { ...(others.length ? { also: `+${others.length} more about it` } : {}), ...(n.link ? { link: n.link } : {}), ...(n.due ? { due: n.due } : {}) };
+  if (n.kind === "todo") return { key: n.key, who, text: n.text, about: said ? line1(said) : "", email, ...extra };
+  if (said) return { key: n.key, who, text: line1(said), about: line1(decision), email, ...extra };
+  // Without a summary the subject says what it is about.
+  if (n.subject && n.subject !== "(no subject)") return { key: n.key, who, text: line1(n.subject), about: line1(decision), email, ...extra };
+  return { key: n.key, who, text: line1(decision), about: "", email, ...extra };
 }
 
 // Someone who owes an answer: what the user asked, and since when.
@@ -610,40 +736,40 @@ function eventLine(e: { title: string; start: string | null; end: string | null;
   return `${at}  ${clip(line1(e.title), 70)}${people}${where}`;
 }
 
-// The Brief in one message: today's calendar, what needs the user and who they
-// wait on, each with its answers, then what was gathered and how much was handled.
 const WAITING = 3;
+// The Brief in one message: what to decide, what to do, today's calendar,
+// each line a line, with its one answer and More; who the user waits on in a
+// line of names; what was gathered and how much was handled, counted.
 async function briefMessage(userId: string, b: Brief, me: Row | null): Promise<Omit<Message, "id">> {
   const tz = timeZone(me);
   const has = (section: string) => b.settings.sections.includes(section);
-  const summaries = await summariesOf(b.needs.map((n) => n.email_id));
+  const summaries = await summariesOf([...b.needs, ...b.todos].map((n) => n.email_id));
   const head = [b.away].filter((t): t is string => !!t);
+  const lines: Line[] = [];
+  if (has("needs")) for (const n of b.needs) lines.push({ ...(await lineOf(userId, n, tz, b.day, summaries)), section: "Decide" });
+  if (has("todos")) for (const n of b.todos) lines.push({ ...(await lineOf(userId, n, tz, b.day, summaries)), section: "To do" });
+  const tail: string[] = [];
   if (has("calendar")) {
     try {
       const cal = await userCalendar(userId);
       const left = 1440 - wallClock(tz).minute;
       const events = cal ? await cal.calendar.events(cal.account, new Date(), new Date(Date.now() + left * 60_000), 8) : [];
-      if (events.length) head.push(["On your calendar today", ...events.map((e) => eventLine(e, tz))].join("\n"));
+      if (events.length) tail.push(["Today", ...events.map((e) => eventLine(e, tz))].join("\n"));
     } catch (e) {
       console.error("[telegram] calendar:", (e as Error).message);
     }
   }
-  if (b.changes.length) head.push(b.changes.map((c) => clip(line1(c.text), 140)).join("\n"));
-  const count = b.needs.length + b.more;
-  const lines: Line[] = [];
-  if (has("needs")) for (const n of b.needs) lines.push(await lineOf(userId, n, tz, b.day, summaries));
-  // The whole of it at a glance, before a card for each.
-  const glance = has("needs") ? b.needs.map((n, i) => `${i + 1}. ${listed(n, b.day)}`) : [];
+  if (b.changes.length) tail.push(b.changes.map((c) => clip(line1(c.text), 140)).join("\n"));
   const waits = has("waiting") ? b.waiting.slice(0, WAITING) : [];
-  if (waits.length) glance.push(`You wait on ${waits.map((w) => w.who).join(", ")}${b.waiting.length + b.waitingMore > waits.length ? ` and ${b.waiting.length + b.waitingMore - waits.length} more` : ""}`);
-  if (glance.length) head.unshift(glance.join("\n"));
-  for (const w of waits) lines.push(waitLine(w));
-  const tail: string[] = [];
+  if (waits.length) tail.push(`You wait on ${waits.map((w) => w.who).join(", ")}${b.waiting.length + b.waitingMore > waits.length ? ` and ${b.waiting.length + b.waitingMore - waits.length} more` : ""} (/waiting)`);
   for (const d of b.digests) tail.push([clip(line1(d.title), 120), ...d.items.slice(0, 5).map((x) => `${x.who}: ${clip(line1(x.text), 100)}`), ...(d.items.length > 5 ? [`${d.items.length - 5} more`] : [])].join("\n"));
-  if (b.more && has("needs")) tail.push(`${b.more} more in Tabellar`);
-  if (has("handled") && b.handled.length) tail.push(`${b.handled.length} more sorted without you since yesterday`);
+  const left = [has("needs") && b.more ? `${b.more} more to decide` : "", has("todos") && b.todosMore ? `${b.todosMore} more to do` : "", has("handled") && b.handled.length ? `${b.handled.length} sorted without you` : ""].filter(Boolean);
+  if (left.length) tail.push(left.join(" · "));
   const more = [...(b.news.length ? [{ text: `What came in (${b.news.length + b.newsMore})`, data: "news" }] : []), ...(has("handled") && b.handled.length ? [{ text: "What was handled", data: "handled" }] : [])];
-  return { title: count ? `${count} ${count === 1 ? "decision waits" : "decisions wait"} for you` : "Nothing needs you today", head: head.join("\n\n"), lines, tail: tail.join("\n\n"), more };
+  const decide = has("needs") ? b.needs.length + b.more : 0;
+  const todo = has("todos") ? b.todos.length + b.todosMore : 0;
+  const title = [decide ? `${decide} to decide` : "", todo ? `${todo} to do` : ""].filter(Boolean).join(", ") || "Nothing needs you today";
+  return { title, head: head.join("\n\n"), lines, tail: tail.join("\n\n"), more, list: true };
 }
 
 // What there is to answer about an email: the reply Autopilot is about to
@@ -659,9 +785,12 @@ async function linesAbout(userId: string, emailIds: string[], tz: string): Promi
     const about = summaries.get(id) ?? "";
     const { data: leaving } = await db.from("scheduled_emails").select("id").eq("user_id", userId).eq("email_id", id).eq("status", "pending").not("action_id", "is", null).limit(1);
     const mine = b.needs.filter((n) => n.email_id === id);
-    if (leaving?.length) out.push({ key: `sending:${leaving[0].id}`, who, text: about, about: "", email: id });
-    else if (mine.length) for (const n of mine) out.push(await lineOf(userId, n, tz, b.day, summaries));
-    else out.push({ key: `read:${id}`, who, text: about, about: "", email: id });
+    const todo = b.todos.find((n) => n.email_id === id || n.also?.some((a) => a.email_id === id));
+    if (leaving?.length) out.push({ key: `sending:${leaving[0].id}`, who, text: about, about: "", email: id, short: true });
+    else if (mine.length) for (const n of mine) out.push({ ...(await lineOf(userId, n, tz, b.day, summaries)), short: true });
+    // Mail about a todo is that todo: what to do, with its link and day.
+    else if (todo) out.push({ ...(await lineOf(userId, todo, tz, b.day, summaries)), key: todo.key, who, text: `To do: ${todo.text}${todo.due ? `, ${dueWords(todo.due, b.day)}` : ""}`, about, email: id, short: true });
+    else out.push({ key: `read:${id}`, who, text: about, about: "", email: id, short: true });
   }
   return out;
 }
@@ -681,7 +810,7 @@ async function messageOf(s: State, n: Note, me: Row | null): Promise<Omit<Messag
   }
   if (!lines.length) return { title: n.title === "Tabellar" && n.subtitle ? n.subtitle : n.title, head: [n.title === "Tabellar" ? "" : n.subtitle, n.body].filter(Boolean).join("\n"), lines: [], tail: "" };
   // The line says who and what; what is left is why it comes now.
-  const why = lines.every((l) => /^(sending|back):/.test(l.key)) ? (n.subtitle ?? "") : "";
+  const why = lines.every((l) => /^(sending|back):/.test(l.key)) ? (n.subtitle ?? "") : lines.length > 1 ? `${lines.length} need you` : "";
   return { title: why, head: n.title === "Tabellar" && !why ? n.body : "", lines, tail: "" };
 }
 
@@ -716,10 +845,12 @@ async function deliver(n: Note): Promise<void> {
 }
 
 // A one-time code with a button that copies it, or a link with a button that
-// opens it. Without previews the code is a spoiler, hidden until tapped.
-function quickMessage(n: Note, me: Row | null): Row {
+// opens it. Without previews the code is a spoiler, hidden until tapped. An
+// invitation is a yes or no: Accept does it (invites.ts), Ignore marks it read.
+function quickMessage(n: Note, me: Row | null, said = ""): Row {
   const hide = me?.notification_preview === false;
-  const head = n.code ? `Code from ${hide ? "a sender" : (n.who ?? "a sender")}` : `${n.link!.label} link from ${hide ? "a sender" : (n.who ?? "a sender")}`;
+  const invite = n.link?.label === "Accept invitation" && !!n.emails?.[0];
+  const head = n.code ? `Code from ${hide ? "a sender" : (n.who ?? "a sender")}` : invite ? `Invitation from ${hide ? "a sender" : (n.who ?? "a sender")}` : `${n.link!.label} link from ${hide ? "a sender" : (n.who ?? "a sender")}`;
   const entities: Row[] = [{ type: "bold", offset: 0, length: head.length }];
   let text = head;
   if (n.code) {
@@ -727,8 +858,34 @@ function quickMessage(n: Note, me: Row | null): Row {
     entities.push({ type: hide ? "spoiler" : "code", offset: text.length, length: n.code.length });
     text += n.code;
   } else if (!hide && n.body) text += `\n${clip(n.body, 300)}`;
-  const button = n.code ? { text: "Copy code", copy_text: { text: n.code } } : { text: n.link!.label, url: n.link!.url };
-  return { text, entities, link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: [[button]] } };
+  if (said) {
+    entities.push({ type: "italic", offset: text.length + 1, length: said.length + 2 });
+    text += `\n✓ ${said}`;
+  }
+  const keys: Row[][] = n.code ? [[{ text: "Copy code", copy_text: { text: n.code } }]] : [];
+  if (invite && !said) keys.push([{ text: "Accept", callback_data: `invite:${n.emails![0]}` }, { text: "Ignore", callback_data: `ignore:${n.emails![0]}` }]);
+  if (n.link && (!invite || !/^(You |Ignored)/.test(said))) keys.push([{ text: invite ? "Open" : n.link.label, url: n.link.url }]);
+  return { text, entities, link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: keys } };
+}
+
+// Accept or Ignore under an invitation.
+async function onInvite(s: State, q: Row, tell: (text?: string) => Promise<unknown>): Promise<void> {
+  const [what, id] = String(q.data).split(":");
+  const { data: e } = await db.from("emails").select("id, subject, sender, sender_email, quick").eq("id", id).eq("user_id", s.user_id).maybeSingle();
+  const link = (e?.quick as { link?: { url: string; label: string } } | null)?.link;
+  if (!e || !link) return void (await tell("That email is no longer here."));
+  let said: string;
+  if (what === "ignore") {
+    await setMailState(s.user_id, [id], { read: true }).catch(() => {});
+    said = "Ignored";
+  } else {
+    const r = await acceptInvite(link.url);
+    if (r.done) await setMailState(s.user_id, [id], { read: true, archived: true }).catch(() => {});
+    said = r.said;
+  }
+  await tell(said);
+  const note: Note = { title: "", body: String(e.subject ?? ""), link, who: displayName(e.sender as string, String(e.sender_email ?? "")), emails: [id] };
+  await call(s, "editMessageText", { chat_id: s.chat, message_id: q.message.message_id, ...quickMessage(note, await profileOf(s.user_id), said) }).catch(() => {});
 }
 
 let queue: Promise<void> = Promise.resolve();
@@ -793,12 +950,22 @@ async function press(s: State, q: Row): Promise<void> {
   const data = String(q.data ?? "");
   const tell = (text = "") => call(s, "answerCallbackQuery", { callback_query_id: q.id, ...(text ? { text: clip(text, 190) } : {}) }).catch(() => {});
   if (data === "brief") return void (await tell(), await sendBrief(s));
+  if (/^(invite|ignore):/.test(data)) return onInvite(s, q, tell);
   if (data === "news") return void (await tell(), await post(s, await newsMessage(s.user_id)));
   if (data === "handled") return void (await tell(), await post(s, await handledMessage(s.user_id)));
   const [at, what] = [data.slice(0, data.indexOf("|")), data.slice(data.indexOf("|") + 1)];
   const line = s.messages.find((m) => m.id === q.message.message_id)?.lines[Number(at)];
   if (!line) return void (await tell("This is too old to answer here. Send /brief."));
   if (what === "read") return void (await tell(), await post(s, { title: "", head: "", lines: [{ ...line, full: true }], tail: "" }));
+  // More: a short card opens in place; a line of a list comes as its card.
+  if (what === "more") {
+    await tell();
+    const held = s.messages.find((m) => m.id === q.message.message_id)!;
+    if (held.list || held.lines.length > 1) return void (await post(s, { title: "", head: "", lines: [{ ...line, short: false, section: undefined }], tail: "" }));
+    line.short = false;
+    await redraw(s, (l) => l === line);
+    return void (await keep(s, { messages: s.messages }));
+  }
   if (what === "mail") return void (await tell(), await post(s, { title: "", head: "", lines: [{ ...line, mail: true, full: true, said: line.said, undo: null }], tail: "" }));
   if (what === "say" || what === "fwd") return void (await tell(), await askWords(s, line, what === "fwd" ? "forward" : "reply"));
   if (what.startsWith("file:")) return void (await sendAttachment(s, line, Number(what.slice(5)), q.message.message_id, tell));

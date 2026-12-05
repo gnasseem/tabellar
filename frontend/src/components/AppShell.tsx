@@ -62,6 +62,7 @@ type Profile = {
   notification_quiet?: boolean | null;
   notify_meetings?: boolean | null;
   mailbox_drafts?: boolean | null;
+  read_handled?: boolean | null;
   menu_bar?: boolean | null;
   keep_awake?: boolean | null;
 };

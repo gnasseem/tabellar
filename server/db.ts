@@ -40,7 +40,7 @@ const SCHEMA: Record<string, { cols: Record<string, string>; unique?: string[][]
       mailbox_drafts: "bool ! =true",
       autonomy_level: 'text ! ="suggest"', engine_paused: "bool ! =false",
       autopilot_delay_min: "int ! =5", autopilot_daily_cap: "int ! =5", autopilot_known_only: "bool ! =true",
-      first_read: "json", facts_at: "time", rules_version: "int ! =0", label_suggestions: "json", read_days: "int ! =30",
+      first_read: "json", facts_at: "time", rules_version: "int ! =0", matters_linked: "bool ! =false", read_handled: "bool ! =true", label_suggestions: "json", read_days: "int ! =30",
       // How the user handles each kind of sender and topic, and how they write (persona.ts).
       persona: "json",
       // The first-run step the window is on (onboarding.ts); "done" after it.
@@ -97,6 +97,7 @@ const SCHEMA: Record<string, { cols: Record<string, string>; unique?: string[][]
       category: 'text ! ="updates"', extra_labels: "json", summary: "text", urgency: "text",
       quick_actions: "json =[]", calendar: "json", processed_at: "time ! =now", engine_at: "time",
       brief: "text", // "first" in the Brief or "out" of it, by an automation
+      matter: "uuid", // the first email of the matter it is about (matters.ts)
     },
     unique: [["email_id"]],
   },

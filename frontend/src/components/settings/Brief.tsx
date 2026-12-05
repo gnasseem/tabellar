@@ -5,9 +5,10 @@ import { Seg, Tick } from "../ui";
 import { Group, Row, Switch, useProfile } from "./parts";
 
 type Length = "short" | "standard" | "long";
-type Settings = { time: string; length: Length; sections: string[]; notify?: boolean };
+type Settings = { time: string; length: Length; sections: string[]; notify?: boolean; v?: number };
 const SECTIONS = [
   { id: "needs", label: "Decisions" },
+  { id: "todos", label: "To do" },
   { id: "waiting", label: "Waiting on others" },
   { id: "calendar", label: "Today's calendar" },
   { id: "handled", label: "What was sorted" },
@@ -16,8 +17,11 @@ const SECTIONS = [
 export default function Brief() {
   const { setView } = useApp();
   const { profile, save } = useProfile();
-  const b: Settings = { time: "08:00", length: "standard", sections: SECTIONS.map((s) => s.id), ...((profile.brief as Partial<Settings> | null) ?? {}) };
-  const set = (patch: Partial<Settings>) => save({ brief: { ...b, ...patch } });
+  const stored = (profile.brief as Partial<Settings> | null) ?? {};
+  // Sections added since the settings were kept are on until turned off (server/brief.ts).
+  const sections = stored.sections ? [...stored.sections, ...((stored.v ?? 1) < 2 && !stored.sections.includes("todos") ? ["todos"] : [])] : SECTIONS.map((s) => s.id);
+  const b: Settings = { time: "08:00", length: "standard", ...stored, sections };
+  const set = (patch: Partial<Settings>) => save({ brief: { ...b, ...patch, v: 2 } });
   return (
     <>
       <Group

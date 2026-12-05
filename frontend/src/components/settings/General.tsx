@@ -57,6 +57,9 @@ export default function General() {
         <Row name="Pause">
           <Switch label="Pause" on={!!profile.engine_paused} onChange={(v) => save({ engine_paused: v })} />
         </Row>
+        <Row name="Mark mail that needs nothing as read">
+          <Switch label="Mark updates and offers that need nothing from you as read" on={profile.read_handled !== false} onChange={(v) => save({ read_handled: v })} />
+        </Row>
       </Group>
 
       {level === "autopilot" && (

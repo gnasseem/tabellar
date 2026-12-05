@@ -67,6 +67,7 @@ const LINKS: { button: RegExp; subject: RegExp; label: string }[] = [
   { button: /\b(?:sign|log)[ -]?in\b|magic link/i, subject: /\b(?:sign|log)[ -]?in\b|magic link|login link/i, label: "Sign in" },
   { button: /\bverify\b|\bconfirm\b|\bactivate\b/i, subject: /verif|confirm|activate/i, label: "Verify" },
   { button: /(?:reset|change|set|choose|create)\b.{0,12}\bpassword/i, subject: /password/i, label: "Reset password" },
+  { button: /\b(?:accept|join|view)\b.{0,20}\binvit|^join\b|^accept\b/i, subject: /\binvit/i, label: "Accept invitation" },
   { button: /\btrack\b/i, subject: /shipped|on (?:its|the) way|out for delivery|delivered|delivery|dispatched|tracking|package|parcel|shipment/i, label: "Track package" },
 ];
 
@@ -78,6 +79,31 @@ function siteOf(host: string): string {
 }
 
 const unescape = (s: string) => s.replace(/&amp;/g, "&").replace(/&#0?38;/g, "&").replace(/&quot;/g, '"').trim();
+
+// The link a mail filter wrapped, as it was written: Proofpoint's URL Defense
+// (v2 and v3, which universities use) and Outlook's Safe Links.
+export function unwrap(href: string): string {
+  try {
+    const u = new URL(href);
+    const host = u.hostname.toLowerCase();
+    if (host === "urldefense.proofpoint.com" && u.pathname.startsWith("/v2/")) {
+      const raw = u.searchParams.get("u");
+      if (raw) return decodeURIComponent(raw.replace(/_/g, "/").replace(/-([0-9A-F]{2})/gi, "%$1"));
+    }
+    if (host === "urldefense.com" && u.pathname.startsWith("/v3/__")) {
+      const inner = href.slice(href.indexOf("/v3/__") + 6);
+      const end = inner.indexOf("__;");
+      if (end > 0) return inner.slice(0, end);
+    }
+    if (host.endsWith(".safelinks.protection.outlook.com")) {
+      const raw = u.searchParams.get("url");
+      if (raw) return raw;
+    }
+  } catch {
+    // Not a link: left as it is.
+  }
+  return href;
+}
 
 // The link the email is for, only when it goes to the sender's own site, so a
 // look-alike email cannot put a button on someone else's sign-in page.
@@ -94,7 +120,7 @@ export function linkOf(subject: string, html: string | null, senderEmail: string
     if (!kind) continue;
     let url: URL;
     try {
-      url = new URL(unescape(m[2]));
+      url = new URL(unwrap(unescape(m[2])));
     } catch {
       continue;
     }
@@ -136,7 +162,7 @@ const nameOf = (sender: string | null | undefined, address: string | null | unde
 // A code just arrived: it goes on the clipboard (profiles.copy_codes) and the
 // user is told, at any hour, since they asked for it a moment ago. A sign-in,
 // verify or reset link is told about too; a package is not urgent.
-export async function tellQuick(userId: string, emails: { subject?: string | null; sender?: string | null; sender_email?: string | null; received_at?: string | null; is_read?: boolean; quick?: Quick | null }[]): Promise<void> {
+export async function tellQuick(userId: string, emails: { id?: string; subject?: string | null; sender?: string | null; sender_email?: string | null; received_at?: string | null; is_read?: boolean; quick?: Quick | null }[]): Promise<void> {
   const fresh = emails.filter((e) => e.quick && !e.is_read && Date.now() - new Date(e.received_at ?? 0).getTime() < FRESH_MS);
   if (!fresh.length) return;
   const { data: me } = await db.from("profiles").select("copy_codes, notification_level, notification_preview").eq("id", userId).maybeSingle();
@@ -158,7 +184,7 @@ export async function tellQuick(userId: string, emails: { subject?: string | nul
         });
       }
     } else if (q.link && q.link.label !== "Track package" && told) {
-      notify({ title: `${q.link.label} link from ${preview ? who : "a sender"}`, body: preview ? (e.subject ?? "") : "", link: q.link, who });
+      notify({ title: `${q.link.label} link from ${preview ? who : "a sender"}`, body: preview ? (e.subject ?? "") : "", link: q.link, who, ...(e.id ? { emails: [e.id] } : {}) });
     }
   }
 }

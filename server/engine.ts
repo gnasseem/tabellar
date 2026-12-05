@@ -41,12 +41,14 @@ import { answered, anyCaughtUp, beat, onWake, sinceWoke, woke } from "./awake.ts
 import { place } from "./place.ts";
 import { firstReadState, refreshWork, relearnStyle, startFirstRead } from "./firstRead.ts";
 import { listAccounts, refreshStaleSendAs, replyFrom, type Account } from "./accounts.ts";
-import { syncDrafts, threadDrafts, withdrawAnswered } from "./drafts.ts";
+import { discardDrafts, mayTouch, syncDrafts, threadDrafts, withdrawAnswered } from "./drafts.ts";
 import { ownWords, recipients } from "./writing.ts";
 import { handling, kindsOf, personaOf } from "./persona.ts";
 import { choicesOf, type Choice } from "./choices.ts";
 import { afterSent, put, settledBefore, settles, slotsFor, withAnswers } from "./scheduling.ts";
 import { gmailLabelOf, userLabels } from "./labels.ts";
+import { linkEarlier, linkMatter, openTodoOf } from "./matters.ts";
+import { ownAddresses } from "./senders.ts";
 import { ask, covers, MOVED_ON, PASSED, displayName, type Thing, knowsSender, prefsFor, profileContext, retireTrivia, senderQuestion, stops, wroteTo } from "./profile.ts";
 
 const INTERVAL_MS = 2 * 60_000;
@@ -112,6 +114,16 @@ async function sameTodo(userId: string, label: string, sender: string): Promise<
 
 type QuickAction = Record<string, unknown> & { action?: string; label?: string; text?: string };
 
+// A second email about a matter whose todo is there: its link and its day go
+// on that todo, the earlier day when both have one.
+async function addTo(t: Record<string, unknown>, todo: QuickAction, timezone: string, sent: Date): Promise<void> {
+  const due = dueOf(todo.quote as string | undefined, timezone, sent);
+  const patch: Record<string, unknown> = {};
+  if (todo.link && !t.link) patch.link = String(todo.link);
+  if (due && (!t.due || due < String(t.due))) patch.due = due;
+  if (Object.keys(patch).length) await db.from("todos").update(patch).eq("id", t.id);
+}
+
 function startOfToday(): string {
   const d = new Date();
   d.setHours(0, 0, 0, 0);
@@ -152,7 +164,7 @@ export const planNew = serial(async (userId: string): Promise<void> => {
 
   const { data: profile } = await db
     .from("profiles")
-    .select("working_hours, notification_level, notification_preview, notification_quiet, autopilot_delay_min, autopilot_daily_cap, autopilot_known_only")
+    .select("working_hours, notification_level, notification_preview, notification_quiet, autopilot_delay_min, autopilot_daily_cap, autopilot_known_only, read_handled")
     .eq("id", userId)
     .maybeSingle();
   const delayMinutes = Math.min(Math.max(Number(profile?.autopilot_delay_min) || 5, 1), 120);
@@ -251,25 +263,44 @@ export const planNew = serial(async (userId: string): Promise<void> => {
 
     const replyTo = (email.reply_to_email || email.sender_email || "").trim();
     const reply = actions.find((a) => a.action === "reply");
-    // Someone waits on the user: a reply the model thought of, or a question.
-    const waits = settled ? plan!.also : !!reply || ownWords(String(email.body_text ?? "")).includes("?");
+    const todo = todoOf(actions, email, category);
+    // The matter it is about, with whoever else wrote about it: what was made
+    // for the matter already is not made again.
+    let matter: string | null = null;
+    if (!suspicious && !email.is_calendar && (category === "action-required" || category === "important")) {
+      try {
+        matter = await linkMatter(userId, email, String(row.summary ?? ""), String(todo?.label ?? ""));
+      } catch (e) {
+        console.error("[engine] matter:", (e as Error).message);
+      }
+    }
+    const matterTodo = matter ? await openTodoOf(userId, matter) : null;
+    // Someone waits on the user: a reply the model thought of, or a question
+    // put to them. Mail that asks them to do something (a todo), or that went
+    // to a list they are on, waits for that, not for an answer.
+    const mine = await ownAddresses(userId);
+    const toMe = !mine.size || [...mine].some((a) => `${email.recipients ?? ""},${email.cc_recipients ?? ""}`.toLowerCase().includes(a));
+    const asked = !todo && !matterTodo && toMe && ownWords(String(email.body_text ?? "")).includes("?");
+    const waits = settled ? plan!.also : !!reply || asked;
     const wantsDraft =
       category === "action-required" && waits && !!replyTo && !NO_REPLY.test(replyTo) && !already.has("draft") && !already.has("send") && !stopped("draft") && !(await laterInThread(email));
-    const todo = todoOf(actions, email, category);
-    const wantsTodo = !!todo && !already.has("todo") && !stopped("todo") && !(await sameTodo(userId, String(todo.label), sender));
+    // The matter's todo is there: what this email adds to it (the link, the
+    // day) goes on it instead of a second todo.
+    if (todo && matterTodo && !already.has("todo")) await addTo(matterTodo, todo, timezone, new Date(email.received_at));
+    const wantsTodo = !!todo && !matterTodo && !already.has("todo") && !stopped("todo") && !(await sameTodo(userId, String(todo.label), sender));
 
     // From someone the user does not know and has said nothing about: ask
     // instead of guessing, when the draft or todo would otherwise happen. A
     // no-reply address is never known from opened mail alone: a platform
     // writing for someone is not that someone.
-    let asked = false;
+    let askedUser = false;
     if ((wantsDraft || wantsTodo) && sender && !covers(prefs) && way !== "draft" && !(way === "tell" && !wantsDraft)) {
       const kind = wantsDraft ? "draft" : "todo";
       const would = decide({ kind, ...settings, source: "engine", suspicious, todayCount: today[kind] ?? 0, cycleCount }).verdict !== "refuse";
       if (would && (way === "ask" || NO_REPLY.test(sender) || !(await knowsSender(userId, sender, { exceptEmailId: email.id, account: accountOf(email.account_id) })))) {
         const plan = [wantsDraft && "draft a reply", wantsTodo && `add the todo "${todo!.label}"`].filter(Boolean).join(" and ");
         await ask(userId, senderQuestion(email.sender, sender, `If yes, Tabellar will ${plan} now, and treat their mail like that of anyone you deal with.`, email.id, { reply: wantsDraft }));
-        asked = true;
+        askedUser = true;
       }
     }
 
@@ -278,7 +309,7 @@ export const planNew = serial(async (userId: string): Promise<void> => {
     let drafted = false;
     let replying = false;
     let open = false; // a decision left to the user in the draft
-    if (wantsDraft && !asked) {
+    if (wantsDraft && !askedUser) {
       const subject = /^re:/i.test(email.subject ?? "") ? email.subject! : `Re: ${email.subject ?? ""}`;
       // From the address the email was sent to (an alias, another account).
       const account = accounts.get(email.account_id ?? "");
@@ -347,7 +378,7 @@ export const planNew = serial(async (userId: string): Promise<void> => {
     }
 
     // Todo.
-    if (wantsTodo && !asked) {
+    if (wantsTodo && !askedUser) {
       const due = dueOf(todo.quote, timezone, new Date(email.received_at));
       await run({ kind: "todo", emailId: email.id, summary: `Todo: ${todo.label}`, detail: { text: String(todo.label).trim(), ...(due ? { due } : {}), ...(todo.link ? { link: String(todo.link) } : {}) } });
     }
@@ -392,9 +423,17 @@ export const planNew = serial(async (userId: string): Promise<void> => {
       }
     }
 
+    // Mail that needs nothing is read: an update or an offer, sorted, with
+    // nothing made of it and nobody the user marked as most important. A code
+    // or link stays for the user to see.
+    const labels = ((email as { label_ids?: string[] | null }).label_ids ?? []) as string[];
+    if (profile?.read_handled !== false && !suspicious && (category === "updates" || category === "promotions") && labels.includes("UNREAD") && !waiting && !askedUser && !told.notify && !(email as { quick?: unknown }).quick && !prefs.some((r) => r.value === "vip")) {
+      await run({ kind: "read", emailId: email.id, summary: "Mark read: needs nothing from you", detail: {} });
+    }
+
     // Mail that has been there a while (the first read, mail read again) is not news.
     const news = Date.now() - new Date(email.received_at).getTime() < NEWS_MS;
-    const worthIt = news && !stopped("notify") && worthNotifying(profile?.notification_level, { vip: prefs.some((r) => r.value === "vip"), needsUser: category === "action-required" || waiting || asked });
+    const worthIt = news && !stopped("notify") && worthNotifying(profile?.notification_level, { vip: prefs.some((r) => r.value === "vip"), needsUser: category === "action-required" || waiting || askedUser });
     if (replying) notes.push({ email: email.id, sender: from, summary: String(row.summary || email.subject || ""), drafted: false, replying: true });
     // A code was told about as it arrived (codes.ts).
     else if (!suspicious && !(email as { quick?: { code?: string } | null }).quick?.code && ((news && told.notify) || (worthIt && !told.quiet))) notes.push({ email: email.id, sender: from, summary: String(row.summary || email.subject || ""), drafted });
@@ -539,6 +578,16 @@ export async function withdrawStale(userId: string): Promise<void> {
     if ((await q).count) answered.push(d);
   }
   if (answered.length) await withdrawAnswered(userId, answered);
+  // A reply drafted for mail that asks the user to do something, not to
+  // answer: the model saw no question for them, and the task is a todo.
+  const tasks: string[] = [];
+  for (const d of (drafts ?? []) as { id: string; email_id: string | null }[]) {
+    if (!d.email_id || answered.some((a) => a.id === d.id)) continue;
+    const { data: p } = await db.from("email_processed").select("quick_actions, matter").eq("email_id", d.email_id).maybeSingle();
+    if (!p || ((p.quick_actions as QuickAction[] | null) ?? []).some((a) => a.action === "reply")) continue;
+    if (await openTodoOf(userId, String(p.matter ?? d.email_id))) tasks.push(d.id);
+  }
+  if (tasks.length && (await mayTouch(userId)).touch) await discardDrafts(userId, tasks);
 }
 
 // What the user said yes to in mail they sent goes on the calendar.
@@ -563,6 +612,7 @@ export async function runCycle(): Promise<void> {
       await fillMissingBodies(userId);
       await retireTrivia(userId);
       await rereadUnderNewRules(userId);
+      await linkEarlier(userId).catch((e) => console.error("[engine] matters:", (e as Error).message));
       void relearnStyle(userId).catch((e) => console.error("[engine] style:", (e as Error).message));
       startedUp = true;
     }

@@ -152,7 +152,7 @@ export async function threadDrafts(userId: string, emailId: string | null): Prom
 }
 
 // Pause holds the mailbox still, whatever the level.
-async function mayTouch(userId: string): Promise<{ touch: boolean; put: boolean }> {
+export async function mayTouch(userId: string): Promise<{ touch: boolean; put: boolean }> {
   const { data: p } = await db.from("profiles").select("engine_paused, mailbox_drafts").eq("id", userId).maybeSingle();
   const touch = !!p && decide({ kind: "draft", source: "user", level: "assist", paused: !!p.engine_paused }).verdict === "do";
   return { touch, put: touch && p?.mailbox_drafts !== false };

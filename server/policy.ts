@@ -38,7 +38,7 @@ export type Source = "engine" | "automation" | "mcp" | "agent" | "assistant" | "
 
 // What the engine may do on its own at Assist. Archive and unsubscribe are
 // never here, and send only at Autopilot.
-const ENGINE_KINDS: ReadonlySet<string> = new Set(["label", "draft", "todo", "meeting", "event"]);
+const ENGINE_KINDS: ReadonlySet<string> = new Set(["label", "read", "draft", "todo", "meeting", "event"]);
 
 // What an automation may do on its own. A sender it would make most important
 // is always proposed. What changes nothing in the mailbox is never asked about.
@@ -57,7 +57,7 @@ const USER_KINDS: ReadonlySet<string> = new Set(KINDS);
 // Caps on what the engine does or proposes: per cycle (one sync and analysis
 // pass) and per calendar day.
 export const CAP_PER_CYCLE = 60;
-export const CAP_PER_DAY: Record<string, number> = { label: 500, draft: 25, todo: 60, meeting: 30, send: 20, event: 20 };
+export const CAP_PER_DAY: Record<string, number> = { label: 500, read: 500, draft: 25, todo: 60, meeting: 30, send: 20, event: 20 };
 
 // An automatic reply, as the engine wants to send it. `writer` is the address
 // of the person whose email is being answered (Reply-To if set, else From),
@@ -149,7 +149,8 @@ export function decide(r: Request): Decision {
   let cap = CAP_PER_DAY[r.kind] ?? 0;
   if (autoSend && r.sendCap !== undefined) cap = Math.min(cap, Math.max(0, r.sendCap));
   if ((r.todayCount ?? 0) >= cap) return { verdict: "refuse", reason: `Daily limit of ${cap} for ${r.kind} reached` };
-  if (level === "suggest" && r.kind !== "label") return { verdict: "propose", reason: "Waiting for your approval" };
+  // Labels and marking read change nothing that cannot be seen and undone.
+  if (level === "suggest" && r.kind !== "label" && r.kind !== "read") return { verdict: "propose", reason: "Waiting for your approval" };
   return { verdict: "do", reason: level === "autopilot" ? "Autopilot" : level === "assist" ? "Assist" : "Suggest" };
 }
 

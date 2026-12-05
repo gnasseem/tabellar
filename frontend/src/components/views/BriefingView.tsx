@@ -21,7 +21,7 @@ import { SkeletonRows, TodoLink, clock, initials, shortWhen } from "../ui";
 type Answer = { pick: string; label: string; sends?: string };
 type Answerable = { key: string; who: string; text: string; email_id: string | null; to: string; shows: string; options: Answer[] };
 type Kind = "reply" | "forward" | "approve" | "meeting" | "todo" | "question" | "back" | "read" | "asks" | "proof";
-type Need = Answerable & { kind: Kind; about: string; subject: string; id: string; start?: string; due?: string; link?: string };
+type Need = Answerable & { kind: Kind; about: string; subject: string; id: string; start?: string; due?: string; link?: string; also?: { who: string; email_id: string; subject: string }[] };
 type Waiting = Answerable & { kind: "wait"; address: string; subject: string; sent_at: string };
 type Line = Need | Waiting;
 type Handled = { email_id: string; who: string; subject: string; what: string; kind: string; at: string };
@@ -33,6 +33,8 @@ type Brief = {
   away: string | null;
   needs: Need[];
   more: number;
+  todos?: Need[];
+  todosMore?: number;
   proof: Need | null;
   waiting: Waiting[];
   waitingMore: number;
@@ -177,7 +179,7 @@ export default function BriefingView() {
   const needs = useMemo(() => (brief && show("needs") ? [...brief.needs, ...(brief.proof ? [brief.proof] : [])].filter((n) => !gone.has(n.key)) : []), [brief, gone]);
   // Todos belong to the day; meetings to confirm today sit in its timeline too.
   const decisions = needs.filter((n) => n.kind !== "todo" && !(n.kind === "meeting" && n.start && sameDay(n.start)));
-  const todos = needs.filter((n) => n.kind === "todo");
+  const todos = useMemo(() => (brief && show("todos") ? (brief.todos ?? []).filter((n) => !gone.has(n.key)) : []), [brief, gone]);
   const toConfirm = needs.filter((n) => n.kind === "meeting" && n.start && sameDay(n.start));
   const waiting = useMemo(() => (brief && show("waiting") ? brief.waiting.filter((w) => !gone.has(w.key)) : []), [brief, gone]);
   const lines: Line[] = [...decisions, ...waiting];
@@ -303,6 +305,12 @@ export default function BriefingView() {
     </div>
   );
 
+  // Who else wrote about the same matter, folded into this line.
+  const alsoFrom = (n: Need) => {
+    const who = [...new Set((n.also ?? []).map((a) => a.who).filter((w) => w && w !== n.who))];
+    return who.length ? `also from ${who.slice(0, 2).join(" and ")}${who.length > 2 ? ` and ${who.length - 2} more` : ""}` : "";
+  };
+
   // One decision: who, what their email says, what to decide, the answers.
   const card = (n: Need) => {
     const on = cursor === n;
@@ -327,7 +335,7 @@ export default function BriefingView() {
               <span className="truncate text-[14px] font-[650] text-ink">{n.who}</span>
               {n.about && !/^((re|fwd?):\s*)*(\(no subject\))?$/i.test(n.subject.trim()) && <span className="hidden min-w-0 truncate text-[12.5px] text-ink3 sm:inline">{n.subject}</span>}
             </p>
-            <p className="text-[12px] text-ink3">{[TAG[n.kind], when].filter(Boolean).join(", ")}</p>
+            <p className="text-[12px] text-ink3">{[TAG[n.kind], when, alsoFrom(n)].filter(Boolean).join(", ")}</p>
           </div>
         </header>
         <p className="mt-2.5 text-[15px] leading-snug text-ink [text-wrap:pretty]">{main}</p>
@@ -362,7 +370,7 @@ export default function BriefingView() {
     : [
         show("needs") && (count ? `${count} ${count === 1 ? "decision" : "decisions"}` : "No decisions"),
         show("calendar") && events && (timed.length ? `${timed.length} ${timed.length === 1 ? "event" : "events"} today` : "a free day"),
-        show("needs") && todos.length > 0 && `${todos.length} ${todos.length === 1 ? "todo" : "todos"} due`,
+        todos.length > 0 && `${todos.length + (brief.todosMore ?? 0)} to do`,
         show("calendar") && nextUp && `next, ${nextUp.title} at ${clock(nextUp.start)}`,
       ]
         .filter(Boolean)
@@ -612,11 +620,12 @@ export default function BriefingView() {
                 )}
                 {todos.length > 0 && (
                   <section className={show("calendar") ? "mt-8" : ""}>
-                    {heading("To do", todos.length)}
+                    {heading("To do", todos.length + (brief.todosMore ?? 0))}
                     <ul className="grid gap-0.5">
                       {todos.map((t) => {
                         const done = t.options.find((o) => o.label === "Done");
                         const overdue = !!t.due && t.due < today();
+                        const due = !t.due ? "" : overdue ? "Overdue" : t.due === today() ? "Due today" : `Due ${new Date(`${t.due}T12:00:00`).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}`;
                         return (
                           <li key={t.key} className="group flex items-start gap-2.5 rounded-[10px] px-1 py-1.5 hover:bg-hover">
                             <button aria-label={`Done: ${t.text}`} className="mt-[2px] grid h-[16px] w-[16px] flex-none place-items-center rounded-[4.5px] border border-ink4 bg-canvas text-transparent transition-colors duration-150 hover:border-ink hover:text-ink3" onClick={() => done && void answer(t, done)}>
@@ -625,7 +634,7 @@ export default function BriefingView() {
                             <span className="min-w-0 flex-1">
                               <span className="block text-[13.5px] leading-snug text-ink">{t.text}</span>
                               {t.link && <TodoLink href={t.link} />}
-                              <span className={`block text-[12px] ${overdue ? "text-wax-ink" : "text-ink3"}`}>{[overdue ? "Overdue" : "Due today", t.who !== "Todo" ? t.who : ""].filter(Boolean).join(", ")}</span>
+                              <span className={`block text-[12px] ${overdue ? "text-wax-ink" : "text-ink3"}`}>{[due, t.who !== "Todo" ? t.who : "", alsoFrom(t)].filter(Boolean).join(", ")}</span>
                             </span>
                             <span className="flex flex-none gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
                               {t.options
@@ -640,6 +649,11 @@ export default function BriefingView() {
                         );
                       })}
                     </ul>
+                    {(brief.todosMore ?? 0) > 0 && (
+                      <button className="link mt-2 px-1 text-[12.5px]" onClick={() => setView("todos")}>
+                        {brief.todosMore} more in Todos
+                      </button>
+                    )}
                   </section>
                 )}
               </aside>

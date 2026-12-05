@@ -536,7 +536,7 @@ export default function EmailDetail({ email, onBack, onArchive, onReply, onMarkU
                     {!me && <SuspicionBanner verdict={assessSuspicion(m)} />}
                     {!me && m.quick && (
                       <div className="mt-3">
-                        <QuickChips quick={m.quick} noLink={assessSuspicion(m).level !== "none"} />
+                        <QuickChips quick={m.quick} noLink={assessSuspicion(m).level !== "none"} emailId={m.id} />
                       </div>
                     )}
                     <div className="mt-4">

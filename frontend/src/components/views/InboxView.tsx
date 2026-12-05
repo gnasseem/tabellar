@@ -618,7 +618,7 @@ export default function InboxView() {
         </span>
         <span className="hidden min-w-0 items-center gap-2 pr-4 md:flex">
           <b className={`shrink truncate ${filed ? "font-normal text-ink3" : need ? "font-medium text-ink" : "font-normal text-ink"}`}>{e.subject || "(no subject)"}</b>
-          <QuickChips quick={e.quick} at={e.received_at} row />
+          <QuickChips quick={e.quick} at={e.received_at} row emailId={e.id} />
           {!filed && <span className="mail-sum min-w-0 flex-1 truncate text-ink3">{e.email_processed?.summary || e.snippet}</span>}
         </span>
         <span className={`mail-state truncate text-[12.5px] ${filed ? "filed" : ""} ${need ? "font-medium text-ink" : t.state === "going" ? "font-medium text-wax-ink" : t.state === "held" ? "font-medium text-warn" : t.state === "failed" ? "font-medium text-danger" : t.state === "done" ? "text-ink2" : "text-ink3"}`}>
@@ -917,7 +917,7 @@ function Details({ thread, primary, onOpen, onReply, onArchive }: { thread: Thre
           {e.email_processed?.summary && <p className="mt-1 line-clamp-2 leading-normal text-ink2">{e.email_processed.summary}</p>}
           {e.quick && (
             <div className="mt-2.5">
-              <QuickChips quick={e.quick} />
+              <QuickChips quick={e.quick} emailId={e.id} />
             </div>
           )}
           <OutcomeLines outcomes={thread.outcomes} className="mt-2" />

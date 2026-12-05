@@ -39,8 +39,9 @@ export function useCopyCode() {
     );
 }
 
-export function QuickChips({ quick, at, row = false, noLink = false }: { quick: Quick; at?: string; row?: boolean; noLink?: boolean }) {
+export function QuickChips({ quick, at, row = false, noLink = false, emailId }: { quick: Quick; at?: string; row?: boolean; noLink?: boolean; emailId?: string }) {
   const copyCode = useCopyCode();
+  const { addToast } = useApp();
   if (!quick) return null;
   const code = quick.code && (!row || !at || Date.now() - new Date(at).getTime() < FRESH_MS) ? quick.code : null;
   const link = noLink ? null : quick.link;
@@ -62,7 +63,23 @@ export function QuickChips({ quick, at, row = false, noLink = false }: { quick: 
           <span className="font-mono tracking-[0.06em] text-ink">{code}</span>
         </button>
       )}
-      {link && (
+      {link && link.label === "Accept invitation" && emailId && (
+        <button
+          className="quick-chip"
+          title={`Accept the invitation on ${host}`}
+          onClick={(ev) => {
+            ev.stopPropagation();
+            api("/invitation/accept", { email_id: emailId }).then(
+              (r: { done?: boolean; said?: string }) => (r.done ? addToast("success", r.said ?? "Accepted") : (window.open(link.url, "_blank", "noopener"), addToast("info", r.said ?? "Opened it to accept"))),
+              (e: Error) => addToast("error", e.message),
+            );
+          }}
+        >
+          Accept invitation
+          <Icon name="check" size={12} />
+        </button>
+      )}
+      {link && !(link.label === "Accept invitation" && emailId) && (
         <a className="quick-chip" href={link.url} target="_blank" rel="noopener noreferrer" title={`${link.label} on ${host}`} onClick={(ev) => ev.stopPropagation()}>
           {link.label}
           <Icon name="open" size={12} />

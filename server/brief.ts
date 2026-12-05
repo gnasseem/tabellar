@@ -23,6 +23,7 @@ import { followupList } from "./followups.ts";
 import { inQuietHours, notify, wallClock, minutes, type Hours } from "./notify.ts";
 import { allPrefs, displayName, namesOf, pick, stops } from "./profile.ts";
 import { statusOnly } from "./persona.ts";
+import { mattersOf, membersOfAll } from "./matters.ts";
 
 const HANDLED_MAX = 200;
 const ASKS_DAYS = 3;
@@ -30,18 +31,23 @@ const DAY = 86_400_000;
 
 // ── Settings ────────────────────────────────────────────────────────────────
 
-export const SECTIONS = ["needs", "waiting", "calendar", "handled"] as const;
-const LENGTHS = { short: { needs: 3, waiting: 3 }, standard: { needs: 6, waiting: 5 }, long: { needs: 12, waiting: 10 } };
+export const SECTIONS = ["needs", "todos", "waiting", "calendar", "handled"] as const;
+// Sections added after settings were first kept: on, until turned off.
+const LATER: Record<string, number> = { todos: 2 };
+const VERSION = 2;
+const LENGTHS = { short: { needs: 3, waiting: 3, todos: 5 }, standard: { needs: 6, waiting: 5, todos: 8 }, long: { needs: 12, waiting: 10, todos: 15 } };
 
-export type BriefSettings = { time: string; length: keyof typeof LENGTHS; sections: string[]; notify: boolean };
+export type BriefSettings = { time: string; length: keyof typeof LENGTHS; sections: string[]; notify: boolean; v: number };
 
 export function briefSettings(stored: unknown): BriefSettings {
   const b = (stored ?? {}) as Partial<BriefSettings>;
+  const v = Number(b.v) || 1;
   return {
     time: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(b.time)) ? String(b.time) : "08:00",
     length: b.length && b.length in LENGTHS ? b.length : "standard",
-    sections: Array.isArray(b.sections) ? SECTIONS.filter((s) => b.sections!.includes(s)) : [...SECTIONS],
+    sections: Array.isArray(b.sections) ? SECTIONS.filter((s) => b.sections!.includes(s) || (LATER[s] ?? 0) > v) : [...SECTIONS],
     notify: b.notify !== false,
+    v: VERSION,
   };
 }
 
@@ -70,6 +76,8 @@ export type NeedItem = Options & {
   start?: string; // a meeting's start
   due?: string; // a todo's day, YYYY-MM-DD
   link?: string; // a todo's link, the form or page it is done on
+  // Other emails about the same matter (matters.ts), folded into this line.
+  also?: { who: string; email_id: string; subject: string }[];
 };
 
 export type WaitingItem = Options & { key: string; email_id: string; thread_id: string; who: string; address: string; text: string; subject: string; sent_at: string };
@@ -89,7 +97,7 @@ export type Digest = { id: string; title: string; at: string; items: { email_id:
 // What was put on the calendar, moved or taken off by mail.
 export type Change = { id: string; text: string; email_id: string | null; at: string };
 // `news` is for Ask and connected programs; the window and Telegram leave it out.
-export type Brief = { settings: BriefSettings; changes: Change[]; away: string | null; digests: Digest[]; needs: NeedItem[]; more: number; proof: NeedItem | null; waiting: WaitingItem[]; waitingMore: number; news: NewsItem[]; newsMore: number; handled: HandledItem[]; day: string; at: string };
+export type Brief = { settings: BriefSettings; changes: Change[]; away: string | null; digests: Digest[]; needs: NeedItem[]; more: number; todos: NeedItem[]; todosMore: number; proof: NeedItem | null; waiting: WaitingItem[]; waitingMore: number; news: NewsItem[]; newsMore: number; handled: HandledItem[]; day: string; at: string };
 
 type Row = Record<string, unknown>;
 
@@ -119,7 +127,7 @@ export async function brief(userId: string, { all: every = false } = {}): Promis
     db.from("draft_emails").select("id, email_id, subject, to_addresses, forward, created_at").eq("user_id", userId).or("email_id.not.is.null,forward.not.is.null").order("created_at", { ascending: false }).limit(200),
     db.from("action_log").select("id, kind, email_id, summary, detail, hash, created_at").eq("user_id", userId).eq("status", "proposed").or("kind.neq.label,source.eq.automation").order("created_at", { ascending: false }).limit(200),
     db.from("meetings").select("id, email_id, title, start_time, as_written").eq("user_id", userId).eq("status", "proposed").order("start_time", { ascending: true }).limit(100),
-    db.from("todos").select("id, email_id, text, due, link").eq("user_id", userId).eq("is_completed", false).not("due", "is", null).lte("due", today).limit(200),
+    db.from("todos").select("id, email_id, text, due, link, created_at").eq("user_id", userId).eq("is_completed", false).order("created_at", { ascending: false }).limit(200),
     db.from("questions").select("id, text, email_id").eq("user_id", userId).eq("status", "open").order("created_at", { ascending: true }),
     db
       .from("emails")
@@ -210,9 +218,13 @@ export async function brief(userId: string, { all: every = false } = {}): Promis
     if (new Date(start).getTime() < Date.now() - 3_600_000) continue; // already over
     all.push({ key: `meeting:${m.id}`, kind: "meeting", who: whoOf(m.email_id) || "Meeting", text: `Put "${String(m.title ?? "Meeting")}" on your calendar?`, ...of(m.email_id), email_id: (m.email_id as string) ?? null, id: String(m.id), start, rank: new Date(start).getTime() < soon ? 1 : 4, at: start });
   }
+  // Todos are a list of their own, not decisions: overdue first, then by day,
+  // then the newest without one.
+  const toDo: Ranked[] = [];
   for (const t of (todos.data ?? []) as Row[]) {
-    const due = String(t.due);
-    all.push({ key: `todo:${t.id}`, kind: "todo", who: whoOf(t.email_id) || "Todo", text: String(t.text), ...of(t.email_id), email_id: (t.email_id as string) ?? null, id: String(t.id), due, ...(t.link ? { link: String(t.link) } : {}), rank: due < today ? 0 : 5, at: due });
+    if (t.email_id && (snoozed.has(String(t.email_id)) || place.get(String(t.email_id)) === "out")) continue;
+    const due = t.due ? String(t.due) : "";
+    toDo.push({ key: `todo:${t.id}`, kind: "todo", who: whoOf(t.email_id) || "Todo", text: String(t.text), ...of(t.email_id), email_id: (t.email_id as string) ?? null, id: String(t.id), ...(due ? { due } : {}), ...(t.link ? { link: String(t.link) } : {}), rank: !due ? 2 : due <= today ? 0 : 1, at: due || String(t.created_at) });
   }
   // Each open question on a line of its own, beside the email it came from.
   for (const q of (questions.data ?? []) as Row[]) {
@@ -256,10 +268,69 @@ export async function brief(userId: string, { all: every = false } = {}): Promis
     all.push({ key: `asks:${e.id}`, kind: "asks", who: displayName(e.sender as string, String(e.sender_email ?? "")), text: "Waits for your answer; nothing is drafted yet", about: String(p?.summary || ""), subject: String(e.subject || "(no subject)"), email_id: String(e.id), id: String(e.id), rank: matters(e.sender_email) ? 2 : 3.2, at: String(e.received_at) });
   }
   for (const n of all) if (n.email_id && place.get(n.email_id) === "first") n.rank = -1;
+
+  // One line a matter: mail about the same thing from others folds into the
+  // first line about it, and mail whose matter has a todo is that todo.
+  const matterOf = await mattersOf([...new Set([...all, ...toDo].map((n) => n.email_id).filter(Boolean) as string[])]);
+  const root = (id: string | null) => (id ? (matterOf.get(id) ?? id) : "");
+  const todoMatters = new Set(toDo.map((t) => root(t.email_id)).filter(Boolean));
+  const shown = new Map<string, Ranked>();
+  all.sort((a, b) => a.rank - b.rank || b.at.localeCompare(a.at));
+  for (const n of [...all]) {
+    const m = root(n.email_id);
+    if (!m) continue;
+    const first = shown.get(m);
+    // Decisions stay; mail that only asks to be looked at goes with its matter.
+    const folds = (n.kind === "asks" || n.kind === "read" || n.kind === "back") && (first || todoMatters.has(m));
+    if (!folds) {
+      if (!first) shown.set(m, n);
+      continue;
+    }
+    all.splice(all.indexOf(n), 1);
+    const holder = first ?? toDo.find((t) => root(t.email_id) === m);
+    if (holder && n.email_id && holder.email_id !== n.email_id) (holder.also ??= []).push({ who: n.who, email_id: n.email_id, subject: n.subject });
+  }
+  // Two todos of one matter are one: the first made, with the day and link of either.
+  const todoOfMatter = new Map<string, Ranked>();
+  for (const t of [...toDo].reverse()) {
+    const m = t.email_id ? matterOf.get(t.email_id) : undefined;
+    if (!m) continue;
+    const kept = todoOfMatter.get(m);
+    if (!kept) {
+      todoOfMatter.set(m, t);
+      continue;
+    }
+    if (!kept.link && t.link) kept.link = t.link;
+    if (t.due && (!kept.due || t.due < kept.due)) {
+      kept.due = t.due;
+      kept.rank = t.rank;
+      kept.at = t.at;
+    }
+    toDo.splice(toDo.indexOf(t), 1);
+  }
+  // Who else wrote about a todo's matter.
+  const members = await membersOfAll(userId, [...new Set(toDo.map((t) => (t.email_id ? matterOf.get(t.email_id) : undefined)).filter((m): m is string => !!m))]);
+  for (const t of toDo) {
+    for (const e of members.get(root(t.email_id)) ?? []) {
+      if (e.id === t.email_id || t.also?.some((a) => a.email_id === e.id)) continue;
+      (t.also ??= []).push({ who: displayName(e.sender, e.sender_email), email_id: e.id, subject: e.subject });
+    }
+  }
   // A bare address is a person's or company's name where one is known.
   const names = await namesOf(userId, [...all.map((n) => n.who), ...owed.map((f) => f.recipient_email), ...((recent.data ?? []) as Row[]).map((e) => String(e.sender_email ?? ""))]);
   const named = (who: string, address = who) => (who.includes("@") ? (names.get(address.toLowerCase()) ?? who) : who);
-  for (const n of all) n.who = named(n.who);
+  for (const n of [...all, ...toDo]) {
+    n.who = named(n.who);
+    for (const a of n.also ?? []) a.who = named(a.who);
+    // A bare no-reply address says less than a person who wrote about it too.
+    const person = n.who.includes("@") ? n.also?.find((a) => a.who && !a.who.includes("@")) : undefined;
+    if (person) {
+      n.also = [{ who: n.who, email_id: String(n.email_id), subject: n.subject }, ...n.also!.filter((a) => a !== person)];
+      n.who = person.who;
+      n.email_id = person.email_id;
+      n.subject = person.subject;
+    }
+  }
 
   // Who owes the user an answer: their most important people first, then the longest wait.
   // One with a follow-up drafted or on its way is a line of its own, or none.
@@ -274,12 +345,19 @@ export async function brief(userId: string, { all: every = false } = {}): Promis
     const o = await options(userId, n.key);
     if (o) needs.push({ ...n, ...o });
   }
+  toDo.sort((a, b) => a.rank - b.rank || (a.rank === 2 ? b.at.localeCompare(a.at) : a.at.localeCompare(b.at)));
+  const todoLength = every ? ALL_MAX : max.todos;
+  const todoLines: NeedItem[] = [];
+  for (const { rank: _rank, at: _at, ...n } of toDo.slice(0, todoLength)) {
+    const o = await options(userId, n.key);
+    if (o) todoLines.push({ ...n, ...o });
+  }
   const waits: WaitingItem[] = [];
   for (const f of waiting.slice(0, max.waiting)) {
     const o = await options(userId, `wait:${f.key}`);
     if (o) waits.push({ key: `wait:${f.key}`, email_id: f.email_id, thread_id: f.thread_id, who: named(f.recipient_name, f.recipient_email), address: f.recipient_email, text: f.asked || f.subject, subject: f.subject, sent_at: f.sent_at, ...o });
   }
-  const needIds = new Set(all.map((n) => n.email_id).filter(Boolean) as string[]);
+  const needIds = new Set([...all, ...toDo].flatMap((n) => [n.email_id, ...(n.also ?? []).map((a) => a.email_id)]).filter(Boolean) as string[]);
 
   // Handled: mail of the last day that needs nothing from the user, with
   // what Tabellar did with it in words.
@@ -369,6 +447,8 @@ export async function brief(userId: string, { all: every = false } = {}): Promis
     digests,
     needs,
     more: Math.max(0, all.length - length),
+    todos: todoLines,
+    todosMore: Math.max(0, toDo.length - todoLength),
     proof: await proofLine(userId, profile, today),
     waitingMore: Math.max(0, waiting.length - max.waiting),
     waiting: waits,
