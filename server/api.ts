@@ -62,6 +62,7 @@ import { wallIn } from "./rules.ts";
 import { answer, applyPref, feedback, namesOf, profileContext, reopen, setPref, type Feedback } from "./profile.ts";
 import * as automations from "./automations.ts";
 import * as telegram from "./telegram.ts";
+import * as slack from "./slack.ts";
 import * as push from "./push.ts";
 import * as imports from "./imports.ts";
 import * as persona from "./persona.ts";
@@ -266,6 +267,22 @@ export async function handleApi(req: Request, path: string): Promise<Response> {
         else if (path === "/push/test") return json({ took: await push.push({ title: "Tabellar", body: "Notifications reach this device.", url: "/" }) });
         else return json({ error: "Not found" }, 404);
         return json({ ok: true });
+      } catch (e) {
+        return json({ error: (e as Error).message }, (e as { status?: number }).status ?? 500);
+      }
+    }
+    // ── Slack (slack.ts) ────────────────────────────────────────────────────
+    //   GET /slack, POST /slack/connect {bot, app} | /slack/code | /slack/disconnect
+    if (path === "/slack" && req.method === "GET") return json(await slack.slackState(userId));
+    if (path.startsWith("/slack/") && req.method === "POST") {
+      try {
+        if (path === "/slack/connect") {
+          const b = await req.json().catch(() => ({}));
+          await slack.connect(userId, String(b.bot ?? ""), String(b.app ?? ""));
+        } else if (path === "/slack/code") await slack.newCode(userId);
+        else if (path === "/slack/disconnect") await slack.disconnect(userId);
+        else return json({ error: "Not found" }, 404);
+        return json(await slack.slackState(userId));
       } catch (e) {
         return json({ error: (e as Error).message }, (e as { status?: number }).status ?? 500);
       }

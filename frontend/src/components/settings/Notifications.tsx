@@ -3,6 +3,7 @@
 import { ChoiceRow, Group, Row, Switch, useProfile } from "./parts";
 import { Push } from "./Push";
 import { Telegram } from "./Telegram";
+import { Slack } from "./Slack";
 
 // Monday first, as the week is read; the stored numbers keep Sunday as 0.
 const WEEK: [number, string][] = [[1, "Mon"], [2, "Tue"], [3, "Wed"], [4, "Thu"], [5, "Fri"], [6, "Sat"], [0, "Sun"]];
@@ -61,6 +62,7 @@ export function Notifications({ go }: { go: (section: string) => void }) {
       </Group>
       <Push />
       <Telegram />
+      <Slack />
     </>
   );
 }

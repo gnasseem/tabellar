@@ -40,6 +40,7 @@ import { startMenuBar } from "./menubar.ts";
 import { CHANNELS, desktop } from "./notify.ts";
 import { startTelegram } from "./telegram.ts";
 import { startPush } from "./push.ts";
+import { startSlack } from "./slack.ts";
 import { addPasskey, challenge, checkPasskey, cookieFor, endSession, isFirstCode, isSession, PUBLIC_HEADERS, publicUrl, SESSION_COOKIE, signInPage, startSession } from "./access.ts";
 import { spawn } from "node:child_process";
 
@@ -368,6 +369,7 @@ export function startServer({ headless = false, stop = () => {} } = {}): Promise
       const stopMenuBar = headless ? () => {} : startMenuBar(() => openInBrowser(`http://127.0.0.1:${port}/?code=${mintLoginCode()}`));
       const stopTelegram = startTelegram();
       const stopPush = startPush();
+      const stopSlack = startSlack();
       resolve({
         port,
         // What is being sent is let finish, for a few seconds.
@@ -377,6 +379,7 @@ export function startServer({ headless = false, stop = () => {} } = {}): Promise
           stopKeepAwake();
           stopTelegram();
           stopPush();
+          stopSlack();
           clearInterval(timer);
           server.close();
           await Promise.race([sending, new Promise((r) => setTimeout(r, 8_000))]);

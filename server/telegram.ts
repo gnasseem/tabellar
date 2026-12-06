@@ -86,14 +86,14 @@ type Row = Record<string, any>;
 // line in its place, `said` what was answered, `queued` the send it became.
 // `email` is the email it is about (for someone who owes an answer, the one
 // the user sent), shown with its subject and time; `mail` shows its whole text.
-type Line = { key: string; who: string; text: string; about: string; email?: string | null; mail?: boolean; full?: boolean; hide?: boolean; was?: string; said?: string; undo?: string | null; queued?: string | null; short?: boolean; section?: string; also?: string; link?: string; due?: string };
+export type Line = { key: string; who: string; text: string; about: string; email?: string | null; mail?: boolean; full?: boolean; hide?: boolean; was?: string; said?: string; undo?: string | null; queued?: string | null; short?: boolean; section?: string; also?: string; link?: string; due?: string };
 // `more` are buttons under the whole message (the Brief's What came in);
 // `prompt` is a question waiting for the user's words about its line (what to
 // reply, or who to hand it on to), never redrawn.
 // A message with more than one line (or `list`) is a list: a line each, one
 // or two buttons each, More for the whole card. One line `short` is a card
 // that says who and what in two lines, with More to open it in place.
-type Message = { id: number; title: string; head: string; lines: Line[]; tail: string; show?: boolean; more?: { text: string; data: string }[]; prompt?: "reply" | "forward"; list?: boolean };
+export type Message = { id: number; title: string; head: string; lines: Line[]; tail: string; show?: boolean; more?: { text: string; data: string }[]; prompt?: "reply" | "forward"; list?: boolean };
 type State = { user_id: string; bot: string; token_ref: string; chat: number | null; who: string | null; code: string | null; code_until: string | null; next: number; messages: Message[]; relay: boolean; delegate?: Delegate };
 
 const fail = (message: string, status = 400) => Object.assign(new Error(message), { status });
@@ -307,8 +307,8 @@ export async function disconnect(userId: string): Promise<void> {
 
 // ── A message ───────────────────────────────────────────────────────────────
 
-const timeZone = (me: Row | null) => (me?.working_hours as Hours | null)?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-async function profileOf(userId: string): Promise<Row | null> {
+export const timeZone = (me: Row | null) => (me?.working_hours as Hours | null)?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+export async function profileOf(userId: string): Promise<Row | null> {
   const { data } = await db.from("profiles").select("working_hours, brief, notification_preview, notification_quiet").eq("id", userId).maybeSingle();
   return data;
 }
@@ -326,7 +326,7 @@ const SPOKEN: Record<string, Record<string, string>> = {
   wait: { Nudge: "Draft a nudge", Drop: "Stop waiting" },
   sending: { Cancel: "Cancel the send" },
 };
-const spoken = (key: string, label: string) => SPOKEN[key.slice(0, key.indexOf(":"))]?.[label] ?? (/^In \d+ days$/.test(label) ? `Remind me ${label.toLowerCase()}` : label);
+export const spoken = (key: string, label: string) => SPOKEN[key.slice(0, key.indexOf(":"))]?.[label] ?? (/^In \d+ days$/.test(label) ? `Remind me ${label.toLowerCase()}` : label);
 
 // When, as a person says it: "5 min ago", "3h ago", "yesterday 4:10 PM",
 // "Mon 9:30 AM", "Nov 20".
@@ -762,7 +762,7 @@ const WAITING = 3;
 // The Brief in one message: what to decide, what to do, today's calendar,
 // each line a line, with its one answer and More; who the user waits on in a
 // line of names; what was gathered and how much was handled, counted.
-async function briefMessage(userId: string, b: Brief, me: Row | null): Promise<Omit<Message, "id">> {
+export async function briefMessage(userId: string, b: Brief, me: Row | null): Promise<Omit<Message, "id">> {
   const tz = timeZone(me);
   const has = (section: string) => b.settings.sections.includes(section);
   const summaries = await summariesOf([...b.needs, ...b.todos].map((n) => n.email_id));
@@ -796,7 +796,7 @@ async function briefMessage(userId: string, b: Brief, me: Row | null): Promise<O
 
 // What there is to answer about an email: the reply Autopilot is about to
 // send, its lines of the Brief, or the email itself.
-async function linesAbout(userId: string, emailIds: string[], tz: string): Promise<Line[]> {
+export async function linesAbout(userId: string, emailIds: string[], tz: string): Promise<Line[]> {
   const b = await brief(userId, { all: true });
   const summaries = await summariesOf(emailIds);
   const out: Line[] = [];
@@ -1234,12 +1234,12 @@ async function heard(s: State, m: Row, voice: Row): Promise<void> {
 
 // Words under a card that are a question to Tabellar, not what to reply:
 // "what is the deadline?", "should I go?", "summarise the thread".
-const QUESTION = /^\s*(?:(?:what|when|where|who|whom|which|why|how)\b(?! about\b)[^\n]*\?\s*$|(?:should|do|did|does|have|has|am|was) I\b|(?:summari[sz]e|explain|translate)\b)/i;
-const HAND_ON = /^\s*(?:please\s+)?(?:forward|fwd)\b\s*(?:this|it)?\s*(?:on\s+)?(?:to\s+)?/i;
+export const QUESTION = /^\s*(?:(?:what|when|where|who|whom|which|why|how)\b(?! about\b)[^\n]*\?\s*$|(?:should|do|did|does|have|has|am|was) I\b|(?:summari[sz]e|explain|translate)\b)/i;
+export const HAND_ON = /^\s*(?:please\s+)?(?:forward|fwd)\b\s*(?:this|it)?\s*(?:on\s+)?(?:to\s+)?/i;
 
 // The email a question is about, for Ask: who, when, the subject and its own
 // words, marked as the email's and not the user's.
-async function aboutMail(userId: string, id: string): Promise<string> {
+export async function aboutMail(userId: string, id: string): Promise<string> {
   const e = await mailOf(userId, id);
   if (!e) return "";
   const raw = String(e.body_text || "").trim() || htmlToText(String(e.body_html ?? ""));

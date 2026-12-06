@@ -3550,6 +3550,118 @@ stopTelegram();
 fakeTelegram.closeAllConnections();
 fakeTelegram.close();
 
+// ── Slack ───────────────────────────────────────────────────────────────────
+console.log("\nSlack");
+{
+  const slack = await import("./slack.ts");
+  const slackCalls: { method: string; body: Record<string, any> }[] = [];
+  let slackTs = 1000;
+  const fakeSlack = httpServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (d: Buffer) => chunks.push(d));
+    req.on("end", () => {
+      const method = req.url!.replace(/^\/api\//, "");
+      const auth = String(req.headers.authorization ?? "");
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+      const reply = (o: Record<string, unknown>) => (res.writeHead(200, { "Content-Type": "application/json" }), res.end(JSON.stringify(o)));
+      if (method === "apps.connections.open") return reply(auth.startsWith("Bearer xapp-") ? { ok: true, url: "wss://fake.slack/link" } : { ok: false, error: "not_allowed_token_type" });
+      if (!auth.startsWith("Bearer xoxb-good")) return reply({ ok: false, error: "invalid_auth" });
+      slackCalls.push({ method, body });
+      if (method === "auth.test") return reply({ ok: true, team_id: "T1", team: "Lumen", user_id: "UBOT" });
+      if (method === "users.info") return reply({ ok: true, user: { real_name: "Iris Vale" } });
+      if (method === "chat.postMessage") return reply({ ok: true, ts: String(++slackTs) });
+      reply({ ok: true });
+    });
+  });
+  await new Promise<void>((r) => fakeSlack.listen(0, "127.0.0.1", r));
+  slack.slackWire.base = `http://127.0.0.1:${(fakeSlack.address() as { port: number }).port}/api`;
+  slack.slackWire.retryMs = [10, 10];
+  // The socket Slack would open: what this process acknowledges is kept.
+  const acks: string[] = [];
+  let ws: (EventTarget & { send: (d: string) => void; close: () => void }) | null = null;
+  slack.slackWire.socket = () => {
+    const t = new EventTarget() as EventTarget & { send: (d: string) => void; close: () => void };
+    t.send = (d: string) => void acks.push(JSON.parse(d).envelope_id);
+    t.close = () => void t.dispatchEvent(new Event("close"));
+    ws = t;
+    queueMicrotask(() => t.dispatchEvent(new Event("open")));
+    return t as unknown as WebSocket;
+  };
+  let envelopes = 0;
+  const envelope = async (type: string, payload: Record<string, unknown>) => {
+    const id = `env${++envelopes}`;
+    ws!.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ envelope_id: id, type, payload }) }));
+    await slack.settled();
+    return id;
+  };
+  const dm = (text: string, user = "U1", more: Record<string, unknown> = {}) => envelope("events_api", { event: { type: "message", channel_type: "im", channel: "D1", user, text, ts: String(Date.now() / 1000), ...more } });
+  const posts = () => slackCalls.filter((c) => c.method === "chat.postMessage");
+  const buttonsOf = (c: { body: Record<string, any> }) => ((c.body.blocks ?? []) as { type: string; elements?: { action_id: string; text: { text: string } }[] }[]).filter((b) => b.type === "actions").flatMap((b) => b.elements ?? []);
+
+  await assert.rejects(slack.connect(ansUser, "xoxb-bad", "xapp-x"), /begins with xoxb-/);
+  await assert.rejects(slack.connect(ansUser, "xoxb-wrongwrongwrongwrongwrong", "xapp-1-aaaaaaaaaaaaaaaaaaaaaaaa"), /does not accept/);
+  const stopSlack = slack.startSlack();
+  await slack.connect(ansUser, "xoxb-good-aaaaaaaaaaaaaaaaaaaa", "xapp-1-aaaaaaaaaaaaaaaaaaaaaaaa");
+  await until("the socket", () => ws);
+  const shown = await slack.slackState(ansUser);
+  const kept = tgKept.get("slack:T1");
+  const row = JSON.stringify((await db.from("slack").select("*").single()).data);
+  await dm("hello", "U9", { channel: "D9" });
+  const notYet = (await slack.slackState(ansUser)).paired;
+  await dm(shown.code!.toLowerCase());
+  const paired = await slack.slackState(ansUser);
+  ok("Slack is paired by the code alone, with the person who sent it, and its tokens are not in the database", () => {
+    assert.equal(shown.team, "Lumen");
+    assert.ok(shown.manifest.startsWith("https://api.slack.com/apps?new_app=1&manifest_json="));
+    assert.deepEqual(JSON.parse(kept!), { bot: "xoxb-good-aaaaaaaaaaaaaaaaaaaa", app: "xapp-1-aaaaaaaaaaaaaaaaaaaaaaaa" });
+    assert.ok(!row.includes("xoxb") && !row.includes("xapp"));
+    assert.equal(notYet, false, "only the code pairs");
+    assert.deepEqual([paired.paired, paired.who], [true, "Iris Vale"]);
+    assert.match(posts().at(-1)!.body.text, /^This is Tabellar/);
+    assert.deepEqual(acks.slice(0, 2), ["env1", "env2"]);
+  });
+
+  const slackMail = await ansMail("sl1", { subject: "Parking" });
+  await db.from("email_processed").insert({ user_id: ansUser, email_id: slackMail, category: "action-required", summary: "Asks where to park.", quick_actions: [], engine_at: new Date().toISOString() });
+  const slackDraft = await ansDraft(slackMail, "Hi Ann,\n\nLevel 2 of the garage.\n\nBest,\nIris");
+  await db.from("profiles").update({ notification_quiet: false, notification_preview: true }).eq("id", ansUser);
+  tellAll({ title: "Ann Lee", subtitle: "Reply draft ready", body: "Asks where to park.", emails: [slackMail] });
+  await until("the card", () => posts().some((c) => /Parking|park/.test(JSON.stringify(c.body.blocks ?? ""))));
+  await slack.settled();
+  const card = posts().at(-1)!;
+  const send = buttonsOf(card).find((b) => /^Send/.test(b.text.text));
+  const cardTs = String(slackTs);
+  const otherPress = await envelope("interactive", { type: "block_actions", user: { id: "U9" }, channel: { id: "D1" }, message: { ts: cardTs }, actions: [{ action_id: send?.action_id }] });
+  const afterOther = (await db.from("scheduled_emails").select("id").eq("user_id", ansUser).eq("status", "pending")).data!.length;
+  await envelope("interactive", { type: "block_actions", user: { id: "U1" }, channel: { id: "D1" }, message: { ts: cardTs }, actions: [{ action_id: send?.action_id }] });
+  const pending = (await db.from("scheduled_emails").select("id, draft").eq("user_id", ansUser).eq("status", "pending")).data!;
+  const updated = slackCalls.filter((c) => c.method === "chat.update").at(-1)!;
+  const undo = buttonsOf(updated).find((b) => b.text.text === "Undo");
+  await envelope("interactive", { type: "block_actions", user: { id: "U1" }, channel: { id: "D1" }, message: { ts: cardTs }, actions: [{ action_id: undo?.action_id }] });
+  const stillPending = (await db.from("scheduled_emails").select("id").eq("user_id", ansUser).eq("status", "pending")).data!.length;
+  const back = slackCalls.filter((c) => c.method === "chat.update").at(-1)!;
+  ok("a card has the draft and its answers; only the paired person's press sends, Undo brings it back", () => {
+    assert.match(JSON.stringify(card.body.blocks), /Level 2 of the garage/);
+    assert.ok(send, buttonsOf(card).map((b) => b.text.text).join(", "));
+    assert.ok(acks.includes(otherPress));
+    assert.equal(afterOther, pending.length - 1);
+    assert.equal(pending.filter((p) => (p.draft as { id?: string } | null)?.id === slackDraft).length, 1);
+    assert.match(JSON.stringify(updated.body.blocks), /✓/);
+    assert.equal(stillPending, pending.length - 1);
+    assert.ok(buttonsOf(back).some((b) => /^Send/.test(b.text.text)));
+  });
+  const beforeThread = posts().length;
+  await dm("thanks", "U1", { thread_ts: "999" });
+  ok("someone else's words and their presses are never acted on", () => assert.equal(slackCalls.filter((c) => c.method === "chat.postMessage" && c.body.channel === "D9").length, 0));
+  await slack.disconnect(ansUser);
+  const gone = [tgKept.has("slack:T1"), (await db.from("slack").select("user_id")).data!.length];
+  ok("disconnecting forgets the tokens and the pairing", () => assert.deepEqual(gone, [false, 0]));
+  void beforeThread;
+  stopSlack();
+  fakeSlack.closeAllConnections();
+  fakeSlack.close();
+}
+
 // ── Scheduling to the end ───────────────────────────────────────────────────
 console.log("\nScheduling");
 {

@@ -288,6 +288,15 @@ const SCHEMA: Record<string, { cols: Record<string, string>; unique?: string[][]
       relay: "bool ! =false",
     },
   },
+  // The user's own Slack app (slack.ts): its workspace, its bot, the one person
+  // and direct message it talks to, the code that pairs them, and the cards
+  // whose buttons still answer. The tokens are in the Keychain.
+  slack: {
+    cols: {
+      user_id: "uuid pk", team: "text !", team_name: "text", bot_user: "text !", token_ref: "text !",
+      person: "text", channel: "text", who: "text", code: "text", code_until: "time", messages: "json ! =[]",
+    },
+  },
   // Assistants the user hands lines of the Brief to (delegates.ts): their own
   // Telegram chat with the user's bot, the code that pairs it, the messages
   // sent there whose buttons still answer, and what is in their hands now.
