@@ -320,7 +320,7 @@ export function startServer({ headless = false, stop = () => {} } = {}): Promise
         const nonce = randomBytes(16).toString("base64");
         const good = !!code && (goodLoginCode(code) || isFirstCode(code));
         return send(res, 200, signInPage(good ? code : null, nonce), "text/html; charset=utf-8", {
-          "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+          "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; manifest-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
         });
       }
       if (code && path === "/") {

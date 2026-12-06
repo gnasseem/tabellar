@@ -133,6 +133,7 @@ export function signInPage(code: string | null, nonce: string): string {
       ? "Sign in with your passkey."
       : "Open the link you were given.";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tabellar</title>
+<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Tabellar">
 <style nonce="${nonce}">body{font:16px/1.5 system-ui,-apple-system,sans-serif;max-width:26rem;margin:22vh auto 0;padding:0 1.25rem;color:#202124;background:#fff}h1{font-size:1.6rem;margin:0 0 .5rem}
 button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:.65rem 1.1rem;background:#a33a24;color:#fff;cursor:pointer}button:disabled{opacity:.5}#said{color:#a33a24;min-height:1.5em}
 @media (prefers-color-scheme:dark){body{color:#e8eaed;background:#202124}#said{color:#f0a08c}}</style></head>
