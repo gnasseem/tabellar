@@ -19,7 +19,7 @@ import { existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { CONFIG_PATH, KEYCHAIN, MAC, loadConfig, accessToken, googleClient } from "./config.ts";
+import { CONFIG_PATH, KEYCHAIN, MAC, WIN, loadConfig, accessToken, googleClient, openInBrowser } from "./config.ts";
 import { db, execute, callRpc, changes, type Change } from "./db.ts";
 import type { QuerySpec } from "./query.ts";
 import { handleApi } from "./api.ts";
@@ -37,7 +37,7 @@ import { connectAccount } from "./accounts.ts";
 import { wakeDue } from "./snooze.ts";
 import { beat, startKeepAwake } from "./awake.ts";
 import { startMenuBar } from "./menubar.ts";
-import { CHANNELS, macos } from "./notify.ts";
+import { CHANNELS, desktop } from "./notify.ts";
 import { startTelegram } from "./telegram.ts";
 import { addPasskey, challenge, checkPasskey, cookieFor, endSession, isFirstCode, isSession, PUBLIC_HEADERS, publicUrl, SESSION_COOKIE, signInPage, startSession } from "./access.ts";
 import { spawn } from "node:child_process";
@@ -208,7 +208,7 @@ export function startServer({ headless = false, stop = () => {} } = {}): Promise
         if (!hasToken) return sendJson(res, 401, { error: "Missing or wrong access token" });
         if (outside && path === "/stop") return sendJson(res, 404, { error: "Not found" });
         if (path === "/auth/login-code" && req.method === "POST") return sendJson(res, 200, { code: mintLoginCode() });
-        if (path === "/session" && req.method === "GET") return sendJson(res, 200, { ...(await sessionInfo()), host: { mac: MAC, headless, keychain: KEYCHAIN, hosted: !!pub } });
+        if (path === "/session" && req.method === "GET") return sendJson(res, 200, { ...(await sessionInfo()), host: { mac: MAC, windows: WIN, headless, keychain: KEYCHAIN, hosted: !!pub } });
         // Ends this process, for `tabellar move`.
         if (path === "/stop" && req.method === "POST") {
           res.once("close", stop);
@@ -361,9 +361,9 @@ export function startServer({ headless = false, stop = () => {} } = {}): Promise
       refreshPlus().catch((e) => console.error("[plus]", (e as Error).message));
       if (loadConfig().lendTo) import("./lend.ts").then((m) => m.startLending());
       const stopEngine = startEngine();
-      if (headless) CHANNELS.splice(CHANNELS.indexOf(macos), 1);
+      if (headless) CHANNELS.splice(CHANNELS.indexOf(desktop), 1);
       const stopKeepAwake = headless ? () => {} : startKeepAwake();
-      const stopMenuBar = headless ? () => {} : startMenuBar(() => spawn("open", [`http://127.0.0.1:${port}/?code=${mintLoginCode()}`], { stdio: "ignore" }).on("error", () => {}));
+      const stopMenuBar = headless ? () => {} : startMenuBar(() => openInBrowser(`http://127.0.0.1:${port}/?code=${mintLoginCode()}`));
       const stopTelegram = startTelegram();
       resolve({
         port,

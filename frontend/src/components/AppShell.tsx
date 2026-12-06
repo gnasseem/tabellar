@@ -16,7 +16,7 @@ import ShortcutsHelp from "./ShortcutsHelp";
 import { GO_TO_VIEWS, isTypingTarget } from "@/lib/shortcuts";
 import type { User } from "@/lib/db";
 import { createClient } from "@/lib/db";
-import { host } from "@/lib/host";
+import { desktop, host } from "@/lib/host";
 import { toClipboard } from "./Quick";
 import { useLiveUpdates, type LiveChangeCounters } from "@/lib/useLiveUpdates";
 import { useOverview, type Overview } from "@/lib/outcomes";
@@ -256,7 +256,7 @@ export default function AppShell({
     const copied = () => toast("copied", "copied to your clipboard", { code });
     const offer = () => toast("info", `Code ${code}`, { duration: 15_000, action: { label: "Copy", onClick: () => toClipboard(code).then(copied, () => {}) } });
     if (profileRef.current?.copy_codes === false) return offer();
-    if (host.mac && !host.headless && !host.hosted) return copied();
+    if (desktop() && !host.headless && !host.hosted) return copied();
     toClipboard(code).then(copied, offer);
   }, []);
 

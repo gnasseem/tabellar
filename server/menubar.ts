@@ -1,14 +1,16 @@
 // The menu bar item: the mark with the number of emails that need the user
 // beside it, and a menu to open the window, copy the last one-time code and
-// pause. macOS only. It is a
-// small JavaScript for Automation script run by osascript, so there is
-// nothing to install or compile.
+// pause. On a Mac it is a small JavaScript for Automation script run by
+// osascript, so there is nothing to install or compile; on Windows a tray
+// icon, a PowerShell script (windows.ts) that speaks the same lines.
 //
 // The server tells it what to show, a line of JSON on its stdin at a time, and
 // it answers on stdout with the menu line that was chosen. When the server
 // goes away its stdin closes and it goes too. profiles.menu_bar turns it off.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { WIN, trayChild } from "./windows.ts";
 import { db, changes, type Change } from "./db.ts";
 import { needCount } from "./brief.ts";
 import { copy, lastCode } from "./codes.ts";
@@ -89,7 +91,7 @@ const REFRESH_MS = 60_000;
 const MAX_STARTS = 3; // it ends at once where there is no menu bar (no one logged in)
 
 export function startMenuBar(open: () => void): () => void {
-  if (process.platform !== "darwin") return () => {};
+  if (process.platform !== "darwin" && !WIN) return () => {};
   let child: ChildProcess | null = null;
   let starts = 0;
   let shown = "";
@@ -106,7 +108,7 @@ export function startMenuBar(open: () => void): () => void {
 
   const start = () => {
     starts++;
-    const c = spawn("osascript", ["-l", "JavaScript", "-e", SCRIPT], { stdio: ["pipe", "pipe", "ignore"] });
+    const c = WIN ? trayChild(fileURLToPath(new URL("../frontend/dist/icon.ico", import.meta.url))) : spawn("osascript", ["-l", "JavaScript", "-e", SCRIPT], { stdio: ["pipe", "pipe", "ignore"] });
     child = c;
     c.stdin!.on("error", () => {});
     c.on("error", () => {});
@@ -116,7 +118,7 @@ export function startMenuBar(open: () => void): () => void {
       shown = "";
     });
     c.stdout!.setEncoding("utf8").on("data", (text: string) => {
-      for (const line of text.split("\n")) {
+      for (const line of text.split(/\r?\n/)) {
         if (line === "open") open();
         else if (line === "pause") void togglePause();
         else if (line === "copy" && code) copy(code);

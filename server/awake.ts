@@ -12,6 +12,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { changes, db, type Change } from "./db.ts";
 import { MAC } from "./config.ts";
+import { WIN, keepAwakeChild } from "./windows.ts";
 
 const SLEPT_MS = 60_000;
 const AWAY_MS = 3600_000; // shorter is not worth a word
@@ -81,16 +82,17 @@ export type Away = { from: string; to: string };
 
 // ── Keeping awake ───────────────────────────────────────────────────────────
 
-// `caffeinate -s` holds only on power, and -w ends it with this process.
+// `caffeinate -s` holds only on power, and -w ends it with this process. On
+// Windows a PowerShell child does the same (windows.ts).
 export function startKeepAwake(): () => void {
-  if (!MAC) return () => {};
+  if (!MAC && !WIN) return () => {};
   let child: ChildProcess | null = null;
   let over = false;
   const refresh = async () => {
     const { data: me } = await db.from("profiles").select("keep_awake, engine_paused").limit(1).maybeSingle();
     const on = !over && !!me?.keep_awake && !me.engine_paused;
     if (on && !child) {
-      const c = (child = spawn("caffeinate", ["-s", "-w", String(process.pid)], { stdio: "ignore" }));
+      const c = (child = WIN ? keepAwakeChild() : spawn("caffeinate", ["-s", "-w", String(process.pid)], { stdio: "ignore" }));
       c.on("error", () => {});
       c.on("exit", () => child === c && (child = null));
     } else if (!on && child) {

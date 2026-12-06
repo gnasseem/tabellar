@@ -10,7 +10,8 @@ import { createHash } from "node:crypto";
 import { homedir, tmpdir, totalmem } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MAC, loadConfig, saveConfig, googleClient, BUILT_IN_GOOGLE, PLUS_URL, modelKey, modelKeyName, HOME, type ModelConfig, type Slot, secrets } from "./config.ts";
+import { MAC, WIN, loadConfig, saveConfig, googleClient, BUILT_IN_GOOGLE, PLUS_URL, modelKey, modelKeyName, HOME, type ModelConfig, type Slot, secrets } from "./config.ts";
+import { recycle, signedBy } from "./windows.ts";
 // providers.ts, imap.ts and accounts.ts open the database, so they are
 // imported only when used: `tabellar setup`, `status` and `check` must not
 // touch it.
@@ -87,6 +88,7 @@ export function saveGoogleClient(text: string): { clientId: string; warning?: st
 }
 
 export function moveToTrash(path: string): boolean {
+  if (WIN) return recycle(path);
   try {
     renameSync(path, join(homedir(), ".Trash", `${Date.now()}-${basename(path)}`));
     return true;
@@ -166,6 +168,10 @@ export function recommendedLocalModel(slot: Slot = "careful"): string {
   return gb >= 48 ? "gemma4:26b" : "gemma4:12b";
 }
 
+// Ollama's Windows setup installs for the user alone, no admin rights.
+const OLLAMA_EXE = join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "Programs", "Ollama", "ollama.exe");
+const OLLAMA_SETUP = "https://ollama.com/download/OllamaSetup.exe";
+
 function ollamaApp(): string | null {
   for (const dir of ["/Applications", join(homedir(), "Applications")]) {
     if (existsSync(join(dir, "Ollama.app"))) return join(dir, "Ollama.app");
@@ -174,6 +180,7 @@ function ollamaApp(): string | null {
 }
 
 export function ollamaInstalled(): boolean {
+  if (WIN) return existsSync(OLLAMA_EXE) || spawnSync("where", ["ollama"], { windowsHide: true }).status === 0;
   return !!ollamaApp() || spawnSync("which", ["ollama"]).status === 0;
 }
 
@@ -209,7 +216,8 @@ export async function startOllama(): Promise<boolean> {
   if ((await ollamaModels()) !== null) return true;
   const app = ollamaApp();
   const log = openSync(join(HOME, "ollama.log"), "a");
-  const child = spawn(app ? join(app, "Contents/Resources/ollama") : "ollama", ["serve"], { detached: true, stdio: ["ignore", log, log] });
+  const command = WIN ? (existsSync(OLLAMA_EXE) ? OLLAMA_EXE : "ollama") : app ? join(app, "Contents/Resources/ollama") : "ollama";
+  const child = spawn(command, ["serve"], { detached: true, stdio: ["ignore", log, log], windowsHide: true });
   child.on("error", () => {});
   child.unref();
   closeSync(log);
@@ -235,29 +243,53 @@ function failure(out: ReturnType<typeof createWriteStream>): Promise<never> {
   return p;
 }
 
+// A download to a file, with its progress.
+async function* downloadTo(url: string, file: string): AsyncGenerator<Progress> {
+  const r = await fetch(url);
+  if (!r.ok || !r.body) throw new Error(`Could not download Ollama (${r.status}).`);
+  const total = Number(r.headers.get("content-length")) || undefined;
+  const out = createWriteStream(file);
+  const failed = failure(out);
+  let completed = 0;
+  let last = 0;
+  for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) {
+    if (!out.write(chunk)) await Promise.race([new Promise<void>((done) => out.once("drain", () => done())), failed]);
+    completed += chunk.length;
+    if (Date.now() - last > 250) {
+      last = Date.now();
+      yield { status: "Downloading Ollama", completed, total };
+    }
+  }
+  await Promise.race([new Promise<void>((done) => out.end(() => done())), failed]);
+}
+
+// On Windows: Ollama's own setup, checked for Ollama's Authenticode
+// signature, run silently for this user.
+async function* installOllamaWindows(): AsyncGenerator<Progress> {
+  const work = mkdtempSync(join(tmpdir(), "tabellar-ollama-"));
+  try {
+    const setup = join(work, "OllamaSetup.exe");
+    yield* downloadTo(OLLAMA_SETUP, setup);
+    yield { status: "Installing Ollama" };
+    if (!signedBy(setup, "Ollama")) throw new Error("The Ollama download failed its signature check, so it was not installed.");
+    if (!(await run(setup, ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"]))) throw new Error("Ollama's setup did not finish.");
+    yield { status: "Starting Ollama" };
+    if (!(await startOllama())) throw new Error("Ollama is installed but did not start. Open it from the Start menu.");
+    yield { status: "success" };
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
 // Download Ollama.app from ollama.com, check Apple's signature on it, put it in
 // Applications and start it.
 export async function* installOllama(): AsyncGenerator<Progress> {
+  if (WIN) return yield* installOllamaWindows();
   if (!MAC) throw new Error("Install Ollama on this machine first (ollama.com/download/linux), or use a cloud model.");
   const work = mkdtempSync(join(tmpdir(), "tabellar-ollama-"));
   try {
     const zip = join(work, "Ollama-darwin.zip");
-    const r = await fetch(OLLAMA_ZIP);
-    if (!r.ok || !r.body) throw new Error(`Could not download Ollama (${r.status}).`);
-    const total = Number(r.headers.get("content-length")) || undefined;
-    const out = createWriteStream(zip);
-    const failed = failure(out);
-    let completed = 0;
-    let last = 0;
-    for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) {
-      if (!out.write(chunk)) await Promise.race([new Promise<void>((done) => out.once("drain", () => done())), failed]);
-      completed += chunk.length;
-      if (Date.now() - last > 250) {
-        last = Date.now();
-        yield { status: "Downloading Ollama", completed, total };
-      }
-    }
-    await Promise.race([new Promise<void>((done) => out.end(() => done())), failed]);
+    yield* downloadTo(OLLAMA_ZIP, zip);
 
     yield { status: "Installing Ollama" };
     const unpacked = join(work, "unpacked");

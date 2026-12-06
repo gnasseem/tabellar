@@ -3,7 +3,7 @@
 // details panel and above a message.
 import Icon from "@/components/Icon";
 import { useApp } from "./AppShell";
-import { host } from "@/lib/host";
+import { desktop, host } from "@/lib/host";
 import { api } from "@/lib/outcomes";
 
 export type Quick = { code?: string; link?: { url: string; label: string } } | null | undefined;
@@ -14,7 +14,7 @@ const FRESH_MS = 60 * 60_000;
 // A Tabellar on this Mac copies it itself, which no browser setting can stop.
 // Elsewhere the clipboard API, else the older way through a selected field.
 export async function toClipboard(text: string): Promise<void> {
-  if (host.mac && !host.headless && !host.hosted && (await api("/clipboard", { text }).catch(() => ({}))).copied) return;
+  if (desktop() && !host.headless && !host.hosted && (await api("/clipboard", { text }).catch(() => ({}))).copied) return;
   try {
     return await navigator.clipboard.writeText(text);
   } catch {

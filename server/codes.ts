@@ -7,7 +7,7 @@
 import { spawn } from "node:child_process";
 import { db } from "./db.ts";
 import { htmlToText } from "./mime.ts";
-import { CHANNELS, macos, notify } from "./notify.ts";
+import { CHANNELS, desktop, notify } from "./notify.ts";
 
 export type Quick = { code?: string; link?: { url: string; label: string } };
 
@@ -143,15 +143,15 @@ export function quickOf(e: { subject?: string | null; body_text?: string | null;
 
 // ── Telling ─────────────────────────────────────────────────────────────────
 
-// On this Mac's clipboard. Only where macOS notifications go, which is a Mac
-// with someone at it (not `serve`, not `tabellar check`).
+// On this computer's clipboard. Only where its notifications go, which is a
+// Mac or PC with someone at it (not `serve`, not `tabellar check`).
 export function canCopy(): boolean {
-  return process.platform === "darwin" && CHANNELS.includes(macos);
+  return (process.platform === "darwin" || process.platform === "win32") && CHANNELS.includes(desktop);
 }
 
 export function copy(text: string): void {
   if (!canCopy()) return;
-  const child = spawn("pbcopy", [], { stdio: ["pipe", "ignore", "ignore"] });
+  const child = spawn(process.platform === "win32" ? "clip.exe" : "pbcopy", [], { stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
   child.on("error", () => {});
   child.stdin.on("error", () => {});
   child.stdin.end(text);

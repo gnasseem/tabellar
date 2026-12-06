@@ -1,8 +1,9 @@
 // Telling the user something happened. One small interface with a list of
-// channels: macOS Notification Center, and Telegram once it is started
+// channels: macOS Notification Center or Windows' notifications, and Telegram once it is started
 // (telegram.ts), whose messages can be answered.
 
 import { spawn } from "node:child_process";
+import { WIN, toast } from "./windows.ts";
 import type { Brief } from "./brief.ts";
 
 export const LEVELS = ["vip", "needs", "none"] as const;
@@ -54,9 +55,12 @@ export type Note = { title: string; subtitle?: string; body: string; emails?: st
 
 export type Channel = (n: Note) => void;
 
-// Title and text are passed as arguments to an AppleScript run handler, never
-// spliced into the script, so nothing in an email can inject AppleScript.
-export const macos: Channel = (n) => {
+// On the Mac, title and text are passed as arguments to an AppleScript run
+// handler, never spliced into the script, so nothing in an email can inject
+// AppleScript; on Windows they go to a toast in environment variables.
+export const desktop: Channel = (n) => {
+  const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+  if (WIN) return toast(clip(n.title, 80), clip(n.subtitle ?? "", 100), clip(n.body, 240));
   if (process.platform !== "darwin") return;
   const script = [
     "on run argv",
@@ -64,13 +68,12 @@ export const macos: Channel = (n) => {
     "end run",
   ];
   const args = script.flatMap((l) => ["-e", l]);
-  const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
   const child = spawn("osascript", [...args, clip(n.title, 80), clip(n.subtitle ?? "", 100), clip(n.body, 240)], { stdio: "ignore" });
   child.on("error", () => {});
 };
 
 // `tabellar check` empties this so its test emails stay quiet.
-export const CHANNELS: Channel[] = [macos];
+export const CHANNELS: Channel[] = [desktop];
 
 export function notify(n: Note): void {
   for (const send of CHANNELS) {

@@ -533,6 +533,30 @@ if (onMac || !(await import("node:child_process")).spawnSync("pdftotext", ["-v"]
   const read = [await fileText("a.pdf", "", Buffer.from(pdf)), onMac ? await fileText("a.rtf", "", Buffer.from("{\\rtf1\\ansi Total due 14300}")) : "Total due 14300"];
   ok("PDF and Word files are read with what the machine has", () => assert.deepEqual(read, ["Total due 14300", "Total due 14300"]));
 }
+{
+  // Where the machine has no reader: pdf.ts and fileText's own RTF reader.
+  const { pdfText } = await import("./pdf.ts");
+  const { rtfText } = await import("./fileText.ts");
+  const { deflateSync } = await import("node:zlib");
+  const plain = "%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n4 0 obj<</Length 44>>stream\nBT /F1 12 Tf 20 50 Td (Total due 14300) Tj ET\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF";
+  // A compressed page whose font maps two-byte codes to text, as Word and browsers write it.
+  const page = deflateSync(Buffer.from("BT /F1 12 Tf 20 50 Td <00010002> Tj ET"));
+  const cmap = deflateSync(Buffer.from("begincmap\n1 begincodespacerange <0000> <FFFF> endcodespacerange\n1 beginbfrange <0001> <0002> [<0043> <00E9>] endbfrange\nendcmap"));
+  const parts = [
+    Buffer.from("%PDF-1.5\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n"),
+    Buffer.from(`4 0 obj<</Length ${page.length}/Filter/FlateDecode>>stream\n`), page, Buffer.from("\nendstream endobj\n"),
+    Buffer.from("5 0 obj<</Type/Font/Subtype/Type0/BaseFont/X/ToUnicode 6 0 R>>endobj\n"),
+    Buffer.from(`6 0 obj<</Length ${cmap.length}/Filter/FlateDecode>>stream\n`), cmap, Buffer.from("\nendstream endobj\ntrailer<</Root 1 0 R>>\n%%EOF"),
+  ];
+  ok("a PDF is read without a reader of the machine's, and what is not a PDF is empty", () => {
+    assert.equal(pdfText(Buffer.from(plain)).trim(), "Total due 14300");
+    assert.equal(pdfText(Buffer.concat(parts)).trim(), "Cé");
+    assert.equal(pdfText(Buffer.from("no pdf")), "");
+  });
+  ok("an RTF file is read without textutil", () => {
+    assert.equal(rtfText("{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}{\\*\\generator x;}Caf\\'e9 \\u8364? 12\\par Total\\tab due}"), "Café € 12\nTotal due");
+  });
+}
 
 // A fake mailbox whose Drafts can be changed as on a phone.
 const replyUser = randomUUID();

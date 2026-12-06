@@ -3,7 +3,7 @@ import Logo from "@/components/Logo";
 import { Glyph, Seg, initials } from "@/components/ui";
 import { createClient } from "@/lib/db";
 import type { Session } from "@/lib/db";
-import { here, host, vault } from "@/lib/host";
+import { desktop, here, host, vault } from "@/lib/host";
 import { appearanceOf, applyAppearance, useTheme, type ThemeChoice } from "@/lib/appearance";
 import { api, formatBytes, setupPost, type Onboarding, type SetupState } from "@/lib/setup";
 import { CloudPanel, ErrorLine, Icon, LocalPanel, localPair, modelLabel, ProgressBar, RadioDot, ui, useLocalJob, useSetupState, useTimeLeft } from "./ModelSetup";
@@ -474,7 +474,7 @@ function OwnGoogleClient({ state, refresh, onDone }: { state: SetupState; refres
                 <p className="text-xs text-ink2">Saved {ago(found.modified)}</p>
                 <label className="mt-2.5 flex items-center gap-2 text-ink2">
                   <input type="checkbox" checked={trash} onChange={(e) => setTrash(e.target.checked)} />
-                  Move the file to the Trash once it is in {vault()}
+                  Move the file to the {host.windows ? "Recycle Bin" : "Trash"} once it is in {vault()}
                 </label>
                 <button type="button" className={`${ui.btnPrimary} mt-4`} disabled={busy} onClick={() => save({ path: found.path, trash })}>
                   {busy ? "Saving" : "Use this file"}
@@ -554,7 +554,7 @@ function ModelStep({ state, refresh, onNext }: { state: SetupState; refresh: () 
   const readCount = READ_BACK.find((r) => r.id === readDays)?.count ?? 300;
   const pair = useMemo(() => localPair(state), [state]);
   const current = state.model;
-  const [where, setWhere] = useState<"local" | "cloud">((current ? current.format !== "ollama" : !host.mac && !state.ollama.installed) ? "cloud" : "local");
+  const [where, setWhere] = useState<"local" | "cloud">((current ? current.format !== "ollama" : !desktop() && !state.ollama.installed) ? "cloud" : "local");
   const [advanced, setAdvanced] = useState(false);
   const [error, setError] = useState("");
   const { job, running, start } = useLocalJob(refresh);

@@ -1,15 +1,18 @@
 // Starting Tabellar on its own and keeping it running: at login on a Mac,
-// through a launchd agent in ~/Library/LaunchAgents, and with the machine on
-// Linux, through a systemd user service. Either restarts the server if it
+// through a launchd agent in ~/Library/LaunchAgents, at sign-in on Windows,
+// through a shortcut in the Startup folder (no admin rights), and with the
+// machine on Linux, through a systemd user service. Either restarts the server if it
 // crashes, but not after a clean exit, so `tabellar autostart off` and a
 // deliberate stop stay stopped.
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { spawn, spawnSync } from "node:child_process";
 import { DEFAULT_HOME, ENV_FILE, HOME, MAC, sibling } from "./config.ts";
 import { APP_EXEC, BUNDLE_ID, appRunsThis } from "./macapp.ts";
+import { STARTUP_LINK, WIN, makeShortcut } from "./windows.ts";
 
 const LABEL = "com.tabellar.server";
 const PLIST = join(homedir(), "Library", "LaunchAgents", `${LABEL}.plist`);
@@ -34,12 +37,17 @@ const DOMAIN = `gui/${userInfo().uid}`;
 const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 export function autostartInstalled(): boolean {
-  return existsSync(MAC ? PLIST : UNIT);
+  return existsSync(WIN ? STARTUP_LINK : MAC ? PLIST : UNIT);
 }
+
+// Windows: Node on the command, minimised; `start` puts the server in a
+// hidden process of its own and the console goes.
+const windowsShortcut = () => makeShortcut(STARTUP_LINK, process.execPath, [CLI, "start", "--no-open"], fileURLToPath(new URL("../frontend/dist/icon.ico", import.meta.url)));
 
 // Whether what starts on its own is this data folder's.
 export function autostartHere(): boolean {
   if (!autostartInstalled()) return false;
+  if (WIN) return HOME === DEFAULT_HOME;
   const file = MAC ? PLIST : ENV_FILE;
   const set = (existsSync(file) ? readFileSync(file, "utf8") : "").match(MAC ? /<key>TABELLAR_HOME<\/key><string>(.*?)<\/string>/ : /^TABELLAR_HOME='(.*)'$/m)?.[1];
   return HOME === (set ?? DEFAULT_HOME) || xml(HOME) === set;
@@ -57,6 +65,7 @@ const programXml = (args: string[]) => `<key>ProgramArguments</key>\n  <array>\n
 // what runs this one, its settings kept.
 export function repointAutostart(): void {
   if (!autostartInstalled()) return;
+  if (WIN) return void windowsShortcut();
   const file = MAC ? PLIST : UNIT;
   const text = readFileSync(file, "utf8");
   let next = text;
@@ -149,6 +158,10 @@ function installUnit(): void {
 }
 
 export function installAutostart(): void {
+  if (WIN) {
+    if (!windowsShortcut()) throw new Error("Windows did not let Tabellar add itself to the Startup folder.");
+    return;
+  }
   if (!MAC) return installUnit();
   mkdirSync(join(homedir(), "Library", "LaunchAgents"), { recursive: true });
   writeFileSync(PLIST, autostartPlist(), { mode: 0o600 });
@@ -161,6 +174,10 @@ export function installAutostart(): void {
 // Have the login item run Tabellar now. A process of a Terminal window ends with
 // the window; this one does not.
 export function startInBackground(): boolean {
+  if (WIN) {
+    spawn(process.execPath, [CLI, "start", "--no-open"], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+    return true;
+  }
   if (!MAC) return spawnSync("systemctl", ["--user", "start", "tabellar.service"], { stdio: "ignore" }).status === 0;
   if (spawnSync("launchctl", ["print", `${DOMAIN}/${LABEL}`], { stdio: "ignore" }).status !== 0) spawnSync("launchctl", ["bootstrap", DOMAIN, PLIST], { stdio: "ignore" });
   return spawnSync("launchctl", ["kickstart", `${DOMAIN}/${LABEL}`], { stdio: "ignore" }).status === 0;
@@ -169,6 +186,7 @@ export function startInBackground(): boolean {
 // Whether the login item's (or the unit's) process is still alive, which it can
 // be for a moment after its server has stopped answering.
 export function runningInBackground(): boolean {
+  if (WIN) return false;
   if (!MAC) return spawnSync("systemctl", ["--user", "is-active", "--quiet", "tabellar.service"]).status === 0;
   return /^\tstate = running$/m.test(spawnSync("launchctl", ["print", `${DOMAIN}/${LABEL}`], { encoding: "utf8" }).stdout ?? "");
 }
@@ -177,6 +195,10 @@ export function runningInBackground(): boolean {
 // process handling this request, so the unload waits a moment for the reply
 // to go out.
 export function removeAutostart(): void {
+  if (WIN) {
+    if (existsSync(STARTUP_LINK)) unlinkSync(STARTUP_LINK);
+    return;
+  }
   if (!MAC) {
     spawnSync("systemctl", ["--user", "disable", "--now", "tabellar.service"], { stdio: "ignore" });
     if (existsSync(UNIT)) unlinkSync(UNIT);

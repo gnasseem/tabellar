@@ -26,7 +26,7 @@ fail() { say "Tabellar could not be installed: $*" >&2; exit 1; }
 case "$(uname -s)" in
   Darwin) os=darwin ;;
   Linux) os=linux ;;
-  *) fail "this installer is for a Mac or Linux. On Windows, install Node 24 and run: npm install -g tabellar" ;;
+  *) fail "this installer is for a Mac or Linux. On Windows, in PowerShell: irm https://gnasseem.github.io/tabellar/install.ps1 | iex" ;;
 esac
 case "$(uname -m)" in
   arm64 | aarch64) arch=arm64 ;;

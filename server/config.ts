@@ -4,17 +4,28 @@
 // secret, Google refresh tokens, the model API key, the local access token)
 // live in the macOS Keychain under the service "tabellar". Where there is no
 // Keychain (Linux), or TABELLAR_PASSPHRASE is set, they are in one file
-// encrypted with that passphrase.
+// encrypted with that passphrase; on Windows with a random one that DPAPI
+// keeps for the Windows account (windows.ts), so nothing is typed.
 
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync, existsSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { seal, unseal } from "./seal.ts";
+import { WIN, dpapiPassphrase, openLink } from "./windows.ts";
 
 export const MAC = process.platform === "darwin";
+export { WIN };
+// A machine with someone at it: a window, notifications, an icon by the clock.
+export const DESKTOP = MAC || WIN;
+
+// A link in the default browser.
+export function openInBrowser(url: string): void {
+  if (WIN) return openLink(url);
+  spawn(MAC ? "open" : "xdg-open", [url], { stdio: "ignore" }).on("error", () => {});
+}
 
 // On Linux: the passphrase and the data folder, for the service and for the
 // commands typed beside it (autostart.ts writes it). What is set already stays.
@@ -153,8 +164,10 @@ function stamp(): string {
   return s ? `${s.ino} ${s.mtimeNs} ${s.size}` : "";
 }
 
+let windowsPhrase: string | null = null;
 function passphrase(): string {
-  const p = process.env.TABELLAR_PASSPHRASE;
+  const p = process.env.TABELLAR_PASSPHRASE || (WIN ? (windowsPhrase ??= dpapiPassphrase(HOME)) : null);
+  if (!p && WIN) throw new Error("Windows could not keep the key to Tabellar's sign-ins (PowerShell is restricted on this PC). Set TABELLAR_PASSPHRASE to a passphrase of your own.");
   if (!p) throw new Error("Set TABELLAR_PASSPHRASE. The sign-ins and keys are kept in a file encrypted with it, because this machine has no Keychain.");
   return p;
 }

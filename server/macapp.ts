@@ -19,7 +19,7 @@ import { nodePath } from "./autostart.ts";
 export const BUNDLE_ID = "com.tabellar.app";
 export const APP = join(homedir(), "Applications", "Tabellar.app");
 export const APP_EXEC = join(APP, "Contents", "MacOS", "Tabellar");
-const ROOT = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+const ROOT = fileURLToPath(new URL("..", import.meta.url)).replace(/[\\/]$/, "");
 const CLI = sibling("tabellar");
 
 // An install from a release or npm, which has dist/ and no server/ sources.

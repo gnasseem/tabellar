@@ -25,11 +25,11 @@
 //   tabellar check    Safety checks, with planted-instruction emails
 
 import { createInterface } from "node:readline/promises";
-import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { accessSync, constants, existsSync, openSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { loadConfig, saveConfig, modelKeyName, accessToken, googleClient, sibling, BUILT_IN_GOOGLE, BUILT_IN_MICROSOFT, HOME, KEYCHAIN, MAC, type Config, type ModelConfig, type Slot, secrets } from "./config.ts";
+import { loadConfig, saveConfig, modelKeyName, accessToken, googleClient, sibling, openInBrowser, BUILT_IN_GOOGLE, BUILT_IN_MICROSOFT, DESKTOP, HOME, KEYCHAIN, MAC, WIN, type Config, type ModelConfig, type Slot, secrets } from "./config.ts";
 import { autostartHere, autostartInstalled, installAutostart, removeAutostart, repointAutostart, runningInBackground, startInBackground } from "./autostart.ts";
 import { publicUrl } from "./access.ts";
 import { lock, unlock } from "./place.ts";
@@ -87,7 +87,7 @@ async function openWindow() {
   const pub = publicUrl();
   const link = `${pub?.origin ?? baseUrl()}/?code=${code}`;
   if (pub) return console.log(`Open this within 5 minutes and make a passkey:\n  ${link}`);
-  if (MAC && !process.env.SSH_CONNECTION) return void spawnSync("open", [link]);
+  if (DESKTOP && !process.env.SSH_CONNECTION) return openInBrowser(link);
   const { port } = loadConfig();
   console.log(`Open this within 5 minutes:\n  ${link}`);
   console.log(`From another computer, first run this there and leave it running:\n  ssh -N -L ${port}:127.0.0.1:${port} ${existsSync("/.dockerenv") ? "you@your-server" : `${userInfo().username}@${hostname()}`}`);
@@ -163,8 +163,9 @@ async function setupGoogle(config: Config) {
   config.googleClientId = clientId;
   if (warning) console.log(`   ${warning}`);
   console.log(`   Saved. The client secret is now ${KEYCHAIN ? "in the Keychain" : "kept encrypted"}. An account connected through another client needs to sign in again.`);
-  if (await yes(`   Move ${basename(path)} to the Trash? Tabellar no longer needs it.`)) {
-    console.log(moveToTrash(path) ? "   Moved to the Trash." : `   Could not move it. Delete it yourself: ${path}`);
+  const bin = WIN ? "Recycle Bin" : "Trash";
+  if (await yes(`   Move ${basename(path)} to the ${bin}? Tabellar no longer needs it.`)) {
+    console.log(moveToTrash(path) ? `   Moved to the ${bin}.` : `   Could not move it. Delete it yourself: ${path}`);
   }
 }
 
@@ -323,6 +324,18 @@ async function start(headless: boolean) {
       return openWindow();
     }
   }
+  // On Windows the server runs in a hidden process of its own, so no console
+  // window stays open (the Start menu and Startup shortcuts run this one).
+  if (WIN && !process.env.TABELLAR_DETACHED && !file) {
+    const log = openSync(join(HOME, "server.log"), "a");
+    const env = { ...process.env, TABELLAR_DETACHED: "1" };
+    spawn(process.execPath, [sibling("tabellar"), headless ? "serve" : "start", "--no-open"], { detached: true, windowsHide: true, stdio: ["ignore", log, log], env }).unref();
+    for (let i = 0; i < 100 && !(await running()); i++) await new Promise((r) => setTimeout(r, 200));
+    if (!(await running())) throw new Error(`Tabellar did not start. Its log: ${join(HOME, "server.log")}`);
+    console.log("Tabellar is running in the background. This window can be closed.");
+    if (!quiet) await openWindow();
+    return;
+  }
   if (!lock()) throw new Error(`Another Tabellar is running on ${HOME}.`);
   // Tabellar.app, made or brought up to date with this install.
   if (MAC) (await import("./macapp.ts")).makeMacApp();
@@ -399,7 +412,7 @@ async function status() {
   const m = config.model;
   console.log(`Model:    ${m ? `${m.model} ${where(m)}` : "not set up (tabellar setup)"}`);
   if (m) console.log(`Fast:     ${config.fastModel ? `${config.fastModel.model} ${where(config.fastModel)}` : "the same model"}`);
-  console.log(`${MAC ? "At login: " : "At boot:  "}${autostartInstalled() ? "starts automatically (tabellar autostart off to stop)" : "no (tabellar autostart on)"}`);
+  console.log(`${DESKTOP ? "At login: " : "At boot:  "}${autostartInstalled() ? "starts automatically (tabellar autostart off to stop)" : "no (tabellar autostart on)"}`);
   if (up) {
     const headers = { Authorization: `Bearer ${accessToken()}` };
     const s = (await (await fetch(`${baseUrl()}/session`, { headers })).json()) as { user: { email: string } | null; accounts: number };
@@ -418,8 +431,8 @@ async function autostart() {
   const which = args[0];
   if (which === "on") {
     installAutostart();
-    console.log(`Tabellar now starts ${MAC ? "at login" : "with this machine"} and keeps running in the background.`);
-    console.log(`Its log is ${MAC ? join(HOME, "server.log") : "in `journalctl --user -u tabellar`"}. Open the window with \`tabellar open\`.`);
+    console.log(`Tabellar now starts ${DESKTOP ? "at login" : "with this machine"}${WIN ? "" : " and keeps running in the background"}.`);
+    console.log(`Its log is ${DESKTOP ? join(HOME, "server.log") : "in `journalctl --user -u tabellar`"}. Open the window with \`tabellar open\`.`);
   } else if (which === "off") {
     removeAutostart();
     console.log("Tabellar no longer starts on its own, and the background copy is stopped.");
@@ -442,12 +455,12 @@ async function restart() {
   if (autostartHere()) repointAutostart();
   if (autostartHere() && startInBackground()) {
     for (let i = 0; i < 100 && !(await running()); i++) await new Promise((r) => setTimeout(r, 200));
-    if (!(await running())) throw new Error(`Tabellar did not start again. Its log: ${MAC ? join(HOME, "server.log") : "journalctl --user -u tabellar"}`);
+    if (!(await running())) throw new Error(`Tabellar did not start again. Its log: ${DESKTOP ? join(HOME, "server.log") : "journalctl --user -u tabellar"}`);
     console.log("Tabellar is running again, in the background.");
-    if (MAC && !args.includes("--no-open")) await openWindow();
+    if (DESKTOP && !args.includes("--no-open")) await openWindow();
     return;
   }
-  await start(!MAC || args.includes("--serve"));
+  await start(!DESKTOP || args.includes("--serve"));
 }
 
 // The latest release in place of this one. A running Tabellar does it itself
@@ -486,7 +499,7 @@ async function uninstall() {
   const data = args.includes("--data");
   if (!args.includes("--yes")) {
     const what = data ? "Tabellar, your copy of your mail, its settings and every sign-in" : "Tabellar (your mail copy and settings stay in ~/.tabellar)";
-    if (!(await yes(`Remove ${what} from this ${MAC ? "Mac" : "machine"}?`, false))) return process.stdin.pause();
+    if (!(await yes(`Remove ${what} from this ${MAC ? "Mac" : WIN ? "PC" : "machine"}?`, false))) return process.stdin.pause();
     process.stdin.pause();
   }
   if (await running()) {
@@ -518,7 +531,7 @@ function check() {
 
 try {
   if (command === "setup") await setup();
-  else if (command === "start" || command === "serve") await start(command === "serve" || !MAC);
+  else if (command === "start" || command === "serve") await start(command === "serve" || !DESKTOP);
   else if (command === "restart") await restart();
   else if (command === "move") await move();
   else if (command === "open") {

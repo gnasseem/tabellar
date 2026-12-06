@@ -3,7 +3,7 @@
 // first-run steps.
 import { useEffect, useState } from "react";
 import { api } from "@/lib/outcomes";
-import { here, host } from "@/lib/host";
+import { here, host, machine } from "@/lib/host";
 import { useApp } from "../AppShell";
 import { LevelControl } from "../Sidebar";
 import { Group, Row, Switch, useProfile } from "./parts";
@@ -143,7 +143,7 @@ export default function General() {
         </Group>
       )}
 
-      <Group title={host.headless ? "Setup" : "This Mac"}>
+      <Group title={host.headless ? "Setup" : `This ${machine()}`}>
         {!host.headless && (
           <>
             <Row name="Start at login">
@@ -152,8 +152,8 @@ export default function General() {
             <Row name="Stay awake when plugged in">
               <Switch label="Stay awake on power" on={!!profile.keep_awake} onChange={(v) => save({ keep_awake: v })} />
             </Row>
-            <Row name="Show in the menu bar">
-              <Switch label="Menu bar" on={profile.menu_bar !== false} onChange={(v) => save({ menu_bar: v })} />
+            <Row name={host.windows ? "Show in the taskbar's tray" : "Show in the menu bar"}>
+              <Switch label={host.windows ? "Tray icon" : "Menu bar"} on={profile.menu_bar !== false} onChange={(v) => save({ menu_bar: v })} />
             </Row>
           </>
         )}

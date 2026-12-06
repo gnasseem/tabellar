@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Icon from "@/components/Icon";
 import { Glyph, Seg } from "@/components/ui";
 import { formatBytes, getLocalJob, getSetupState, setupPost, type LocalJob, type ModelInfo, type SetupState, type Slot } from "@/lib/setup";
-import { here, host, vault } from "@/lib/host";
+import { desktop, here, host, vault } from "@/lib/host";
 
 // Choosing a model: on this Mac through Ollama, or a cloud provider with the
 // user's own key. There are two slots: the careful model writes and plans,
@@ -192,7 +192,7 @@ type PanelProps = { state: SetupState; slot: Slot; current: ModelInfo | null; re
 
 export default function ModelSetup({ state, refresh, onSaved, slot = "careful" }: { state: SetupState; refresh: () => Promise<void>; onSaved?: () => void; slot?: Slot }) {
   const current = slot === "fast" ? (state.fastModel ?? state.model) : state.model;
-  const [where, setWhere] = useState<"local" | "cloud">((current ? current.format !== "ollama" : !host.mac && !state.ollama.installed) ? "cloud" : "local");
+  const [where, setWhere] = useState<"local" | "cloud">((current ? current.format !== "ollama" : !desktop() && !state.ollama.installed) ? "cloud" : "local");
   return (
     <div className="space-y-5">
       <div role="radiogroup" aria-label="Where the model runs" className="-mx-2">
@@ -301,7 +301,7 @@ export function LocalPanel({ state, slot, current: model, refresh, onSaved }: Pa
               {installed.has(pairFast) ? "Also uses" : "Also downloads"} <span className="font-mono">{pairFast}</span> to read new mail quickly.
             </span>
           )}
-          {!inUse && !ollama.installed && <span className="text-xs text-ink2">{host.mac ? "Installs Ollama first, the free app that runs models on this Mac." : "Needs Ollama on this server first: ollama.com/download/linux"}</span>}
+          {!inUse && !ollama.installed && <span className="text-xs text-ink2">{desktop() ? `Installs Ollama first, the free app that runs models on ${here()}.` : "Needs Ollama on this server first: ollama.com/download/linux"}</span>}
         </div>
       )}
       <ErrorLine text={error || job?.error || ""} />

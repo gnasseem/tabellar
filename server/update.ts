@@ -9,13 +9,14 @@ import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HOME, KEYCHAIN, sibling } from "./config.ts";
+import { HOME, KEYCHAIN, WIN, sibling } from "./config.ts";
+import { STARTUP_LINK, powershell } from "./windows.ts";
 
 // TABELLAR_RELEASES points elsewhere for a test; it has the same shape as GitHub's.
 const RELEASES = process.env.TABELLAR_RELEASES || "https://github.com/gnasseem/tabellar/releases";
-const ROOT = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+const ROOT = fileURLToPath(new URL("..", import.meta.url)).replace(/[\\/]$/, "");
 
 export const VERSION: string = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
 
@@ -113,12 +114,28 @@ export function runCommand(args: string[]): void {
 
 // ── Removing Tabellar ───────────────────────────────────────────────────────
 
-const RUNTIME = join(homedir(), ".tabellar-runtime");
+// Where the installer puts Tabellar and its Node: install.sh, or on Windows
+// install.ps1.
+const LOCAL = process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
+const RUNTIME = WIN ? join(LOCAL, "Programs", "Tabellar") : join(homedir(), ".tabellar-runtime");
 
 // Why this copy cannot remove itself, or null: only what the installer put in
-// ~/.tabellar-runtime can.
+// its folder can.
 export function cannotRemove(): string | null {
-  return ROOT.startsWith(`${RUNTIME}/`) ? null : "This copy was not installed by Tabellar's installer. Remove it the way it was installed: a checkout by deleting its folder, npm with npm uninstall -g tabellar.";
+  return ROOT.startsWith(`${RUNTIME}${sep}`) ? null : "This copy was not installed by Tabellar's installer. Remove it the way it was installed: a checkout by deleting its folder, npm with npm uninstall -g tabellar.";
+}
+
+// Windows: the Start menu shortcut, the entry in Settings, Apps, the folder on
+// the user's PATH; the folder itself goes a moment after this process, which
+// runs the Node in it.
+function removeWindowsInstall(): void {
+  const start = join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "Microsoft", "Windows", "Start Menu", "Programs", "Tabellar.lnk");
+  rmSync(start, { force: true });
+  rmSync(STARTUP_LINK, { force: true });
+  powershell(`Remove-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Tabellar' -Recurse -ErrorAction SilentlyContinue
+$p = [Environment]::GetEnvironmentVariable('Path', 'User')
+if ($p) { [Environment]::SetEnvironmentVariable('Path', (($p -split ';') | Where-Object { $_ -and $_ -ne $env:TB_DIR }) -join ';', 'User') }`, { env: { TB_DIR: RUNTIME } });
+  spawn("cmd.exe", ["/d", "/c", `ping -n 4 127.0.0.1 >nul & rmdir /s /q "${RUNTIME}"`], { detached: true, stdio: "ignore", windowsHide: true }).unref();
 }
 
 // Everything the installer put here: ~/.tabellar-runtime (this install and
@@ -137,6 +154,7 @@ export async function removeInstall(data: boolean): Promise<void> {
     if (KEYCHAIN) for (let i = 0; i < 200 && spawnSync("security", ["delete-generic-password", "-s", "tabellar"], { stdio: "ignore" }).status === 0; i++);
     rmSync(HOME, { recursive: true, force: true });
   }
+  if (WIN) return removeWindowsInstall();
   (await import("./macapp.ts")).removeMacApp();
   const bin = join(homedir(), ".local", "bin", "tabellar");
   if (existsSync(bin) && readFileSync(bin, "utf8").includes(RUNTIME)) rmSync(bin, { force: true });
