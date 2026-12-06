@@ -4,6 +4,7 @@ import Logo from "@/components/Logo";
 import { Countdown } from "@/components/ui";
 import { createClient } from "@/lib/db";
 import { appearanceOf } from "@/lib/appearance";
+import { api } from "@/lib/outcomes";
 import { useApp } from "./AppShell";
 
 // Levels, in the order of how much Tabellar does on its own.
@@ -48,6 +49,30 @@ export function LevelControl({ value, onChange }: { value: string; onChange: (le
   );
 }
 
+// Whether version a is newer than b, by its numbers.
+export const newer = (a: string, b: string) => {
+  const x = a.split(".").map(Number);
+  const y = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+};
+
+// A newer release this copy can update to, asked of the server now and every
+// six hours; the server asks GitHub at most once an hour.
+function useNewRelease(): string | null {
+  const [out, setOut] = useState<string | null>(null);
+  useEffect(() => {
+    const ask = () =>
+      api("/update")
+        .then((v: { version: string; latest: string | null; cannot: string | null }) => setOut(!v.cannot && v.latest && newer(v.latest, v.version) ? v.latest : null))
+        .catch(() => {});
+    ask();
+    const timer = setInterval(ask, 6 * 3600_000);
+    return () => clearInterval(timer);
+  }, []);
+  return out;
+}
+
 function NavItem({ id, icon, label, count, need, on: forced }: { id: string; icon: string; label: string; count?: number; need?: boolean; on?: boolean }) {
   const { view, setView, setSidebarOpen } = useApp();
   const on = forced ?? view === id;
@@ -78,6 +103,7 @@ function Engine() {
   const level = mail.engine?.level ?? (profile.autonomy_level as string) ?? "observe";
   const paused = mail.engine?.paused ?? !!profile.engine_paused;
   const e = mail.engine;
+  const release = useNewRelease();
   const settings = (tab: string) => () => {
     setViewCache("settings:tab", tab);
     setView("settings");
@@ -147,6 +173,11 @@ function Engine() {
             {problem.text}
           </small>
         ))}
+      {!problem && release && (
+        <button className="col-span-3 truncate pb-1 pl-6 text-left text-xs text-ink2 underline decoration-ink3/40 underline-offset-2 hover:decoration-ink2" onClick={settings("general")}>
+          Tabellar {release} is out
+        </button>
+      )}
       {open && (
         <div className="pop absolute bottom-full left-0 mb-1 w-[336px]" role="menu">
           <LevelControl

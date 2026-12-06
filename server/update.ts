@@ -1,5 +1,5 @@
-// Updating Tabellar from its GitHub releases, without npm. A release holds the
-// npm package's files as tabellar-<version>.tar.gz and .zip, and SHA256SUMS,
+// Updating Tabellar from its GitHub releases. A release holds the
+// package's files as tabellar-<version>.tar.gz and .zip, and SHA256SUMS,
 // whose file names say the version, so one small download tells whether there
 // is a newer one. The install's own folder (the one holding bin/, dist/ and
 // package.json) is replaced in place, so the command, the login item and the
@@ -56,7 +56,7 @@ export function cannotUpdate(): string | null {
   try {
     accessSync(dirname(ROOT), constants.W_OK);
   } catch {
-    return "This copy was installed where it cannot write. Update it the way it was installed: npm install -g tabellar.";
+    return "This copy was installed where it cannot write. Install it again with the line on Tabellar's home page.";
   }
   return null;
 }
@@ -122,7 +122,7 @@ const RUNTIME = WIN ? join(LOCAL, "Programs", "Tabellar") : join(homedir(), ".ta
 // Why this copy cannot remove itself, or null: only what the installer put in
 // its folder can.
 export function cannotRemove(): string | null {
-  return ROOT.startsWith(`${RUNTIME}${sep}`) ? null : "This copy was not installed by Tabellar's installer. Remove it the way it was installed: a checkout by deleting its folder, npm with npm uninstall -g tabellar.";
+  return ROOT.startsWith(`${RUNTIME}${sep}`) ? null : "This copy was not installed by Tabellar's installer. Remove it the way it was installed: a checkout by deleting its folder.";
 }
 
 // Windows: the Start menu shortcut, the entry in Settings, Apps, the folder on

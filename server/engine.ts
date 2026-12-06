@@ -37,6 +37,7 @@ import { inQuietHours, notify, worthNotifying } from "./notify.ts";
 import { tellBrief } from "./brief.ts";
 import { endPass, runOnMail, runTimed, startPass } from "./automations.ts";
 import { tellMeetings } from "./prep.ts";
+import { VERSION, cannotUpdate, latest, newer } from "./update.ts";
 import { answered, anyCaughtUp, beat, onWake, sinceWoke, woke } from "./awake.ts";
 import { place } from "./place.ts";
 import { firstReadState, refreshWork, relearnStyle, startFirstRead } from "./firstRead.ts";
@@ -786,12 +787,29 @@ async function tellUser(): Promise<void> {
     await runTimed(userId, { fresh });
     await tellBrief(userId, { fresh, awake: sinceWoke() });
     await tellMeetings(userId);
+    await tellUpdate(userId);
     await warmForAsk(userId);
   } catch (e) {
     console.error("[engine] notifications:", (e as Error).message);
   } finally {
     telling = false;
   }
+}
+
+// A newer release is told once, through every channel, outside the quiet
+// hours, and only to a copy that can update itself (not a checkout or a
+// container). GitHub is asked every six hours at most.
+const ASK_MS = 6 * 3600_000;
+let asked = 0;
+async function tellUpdate(userId: string): Promise<void> {
+  if (Date.now() - asked < ASK_MS || cannotUpdate()) return;
+  const { data: me } = await db.from("profiles").select("*").eq("id", userId).maybeSingle();
+  if (inQuietHours(me)) return;
+  asked = Date.now();
+  const release = await latest(true).catch(() => null);
+  if (!release || !newer(release.version, VERSION) || me?.update_told === release.version) return;
+  await db.from("profiles").update({ update_told: release.version }).eq("id", userId);
+  notify({ title: "Tabellar", subtitle: `Tabellar ${release.version} is out`, body: "Update it in Settings, General. It takes a minute and restarts Tabellar." });
 }
 
 // Someone who can Ask (a window open, Telegram paired) gets its prompt read

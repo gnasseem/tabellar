@@ -51,7 +51,7 @@ In Terminal:
 curl -fsSL https://gnasseem.github.io/tabellar/install.sh | sh
 ```
 
-The installer ([docs/install.sh](docs/install.sh)) uses the Node.js 24 already there, or downloads it from nodejs.org, checks it against its published checksum and keeps it in `~/.tabellar-runtime`; downloads Tabellar's latest release from GitHub there, checked against the release's `SHA256SUMS` (from npm only when GitHub cannot be reached); links `tabellar` into `~/.local/bin`; on a Mac puts **Tabellar.app** in `~/Applications`, so Launchpad, Spotlight and the Dock find it; and starts it. Nothing needs sudo or npm. Tabellar.app is made on your Mac, so macOS opens it without the warning a downloaded app gets: opened, it shows the window of the running Tabellar or starts it.
+The installer ([docs/install.sh](docs/install.sh)) uses the Node.js 24 already there, or downloads it from nodejs.org, checks it against its published checksum and keeps it in `~/.tabellar-runtime`; downloads Tabellar's latest release from GitHub there, checked against the release's `SHA256SUMS`; links `tabellar` into `~/.local/bin`; on a Mac puts **Tabellar.app** in `~/Applications`, so Launchpad, Spotlight and the Dock find it; and starts it. Nothing needs sudo. Tabellar.app is made on your Mac, so macOS opens it without the warning a downloaded app gets: opened, it shows the window of the running Tabellar or starts it.
 
 On Windows, in PowerShell:
 
@@ -61,17 +61,7 @@ irm https://gnasseem.github.io/tabellar/install.ps1 | iex
 
 That installer ([docs/install.ps1](docs/install.ps1)) puts Node.js 24 and Tabellar's latest release in `%LOCALAPPDATA%\Programs\Tabellar`, each checked against its checksum, adds that folder to your PATH for the `tabellar` command, puts Tabellar in the Start menu and in Settings, Apps (where it is removed), and starts it. Nothing needs an administrator. On Windows the server runs in the background with an icon in the taskbar's tray, notifications are Windows' own, and secrets go to an encrypted file whose key only your Windows account can open (DPAPI). A PDF is read by Tabellar itself; old Word `.doc` files are not read.
 
-With Node.js 24 already installed, npm works too:
-
-```bash
-npm install -g tabellar
-```
-
-```bash
-tabellar start
-```
-
-`tabellar start` runs Tabellar and opens its window, which walks you through a few short steps. Everything after the first can be skipped, and Settings, under General, opens them again.
+The installer starts Tabellar and opens its window, which walks you through a few short steps. Everything after the first can be skipped, and Settings, under General, opens them again.
 
 1. **Mail.** Choose your mailbox. For Google, click **Sign in with Google**; Google warns that it hasn't verified the app, because Tabellar has not been through Google's review yet: choose Advanced, then Go to Tabellar. For iCloud, Fastmail, Yahoo or another IMAP mailbox, enter the address and an app password (below). For Outlook, see below. More mailboxes can be added there or later in Settings, under Accounts, and all of them show in one inbox. Reading starts as soon as one is connected and goes on in the background, with its progress along the bottom of the window: the senders of the last 90 days (who you write to, whose mail you open, which are mailing lists), your last 200 sent emails for your writing style and a few facts about you, and the inbox mail of the last week, month or three months, which you choose in the model step. Gmail allows about 300 emails a minute, so the first 90 days of a busy mailbox take several minutes.
 2. **Model.** On this Mac: Tabellar installs Ollama from ollama.com (checking its signature) when it is missing, and downloads the pair of models that suits your Mac's memory while you carry on: one that writes drafts and runs Ask and its cleanup plans, one that reads each new email. In the cloud: pick a provider, paste your API key and choose from its models. Settings, under Models, or `tabellar setup` can change either one.
@@ -82,7 +72,7 @@ tabellar start
 
 After that, `tabellar start` runs Tabellar (Ctrl-C stops it, and so does closing its terminal window; with **Start at login** on it runs in the background instead), `tabellar open` opens the window again, and `tabellar status` shows what it is connected to and what the engine is doing. `tabellar setup` chooses the models in the terminal instead, and `tabellar setup microsoft` saves the Outlook app's client ID.
 
-To update, click **Update** in Settings, under General, when it says a newer version is out, or run `tabellar update`: either downloads the latest release from GitHub, checks it, puts it in place and restarts Tabellar. Installed with npm into a folder you cannot write, use `npm install -g tabellar@latest`, then `tabellar restart`. `tabellar restart` stops the running Tabellar and starts it again on the code installed now, in the background when Start at login is on.
+When a new version is out, Tabellar tells you once (a notification, and Telegram or Slack if connected) and says so under the level in the sidebar. To update, click **Update** in Settings, under General, or run `tabellar update`: either downloads the latest release from GitHub, checks it, puts it in place and restarts Tabellar. `tabellar restart` stops the running Tabellar and starts it again on the code installed now, in the background when Start at login is on.
 
 To remove Tabellar, use **Remove** in Settings, under General, or `tabellar uninstall`: it stops, and the app, its login item, the command and `~/.tabellar-runtime` go. Your mail copy and settings stay in `~/.tabellar` unless you also choose to delete them (`tabellar uninstall --data`), which also deletes Tabellar's Keychain items and signs out of each mailbox.
 
@@ -118,10 +108,10 @@ docker exec tabellar tabellar open
 
 It prints a link and the `ssh` line to run on your own computer first. The link opens the same first steps as on a Mac; sign-in comes back through the tunnel. If port 4848 is taken on your computer, put another one in `config.json` in the volume and use it on both sides.
 
-Without Docker, with Node.js 24:
+Without Docker:
 
 ```bash
-npm install -g tabellar
+curl -fsSL https://gnasseem.github.io/tabellar/install.sh | TABELLAR_INSTALL_ONLY=1 sh
 ```
 
 ```bash
@@ -200,7 +190,7 @@ In any of those cases, or if you would rather sign in through a Google Cloud pro
 
 ## How it works
 
-One Node process (`server/`) does everything: it serves the interface, runs the API the interface calls, talks to the mailboxes, calendars and the model, and stores data in `~/.tabellar/tabellar.db` using Node's built-in SQLite. It has no runtime dependencies. A checkout runs the TypeScript in `server/` directly; the npm package holds the same files built to JavaScript in `dist/`, next to the built interface.
+One Node process (`server/`) does everything: it serves the interface, runs the API the interface calls, talks to the mailboxes, calendars and the model, and stores data in `~/.tabellar/tabellar.db` using Node's built-in SQLite. It has no runtime dependencies. A checkout runs the TypeScript in `server/` directly; a release holds the same files built to JavaScript in `dist/`, next to the built interface.
 
 Every mailbox is reached through one interface (`providers.ts`): Gmail's API, Microsoft Graph, or IMAP and SMTP written on Node's own TLS. The background engine (`engine.ts`) asks each mailbox every 5 seconds while the window is open (every 20 seconds otherwise) whether it changed, syncs the change (Gmail's change history, Graph's delta queries, or the IMAP Inbox compared with what is stored), including mail read or archived in the mailbox itself, has the model sort new mail, and plans labels, reply drafts, todos and meeting proposals. Every action goes through one policy module (`policy.ts`), the only place an action is authorised: it applies the level, the pause switch, per-sync and daily caps, and refuses everything but a label for email that looks like it is giving instructions to an AI. The model that sorts your mail has no tools; a draft always goes back to the email's sender. The model behind Ask has tools, and none of them sends or invites; a cleanup plan runs only what you approve. Below Autopilot a draft is only saved, never sent. At Autopilot the reply waits in `scheduled_emails` for its cancel window and is checked again when it falls due (`outbox.ts`): if Tabellar was paused, taken off Autopilot, or the reply no longer goes only to the person who wrote, it is kept as a draft instead. No client has a function that deletes mail. The Gmail and Outlook clients can only take out of Drafts a draft Tabellar saved there itself, by the id it was given, and the IMAP client that, the older version of such a draft, and a label's copy of an email while another copy is in the Inbox or Archive. Approving a proposal is tied to a hash of its exact text.
 
@@ -211,7 +201,7 @@ The interface (`frontend/`) is React and Tailwind, built to static files with Vi
 ## Project layout
 
 ```
-bin/tabellar.js   starts server/tabellar.ts in a checkout, dist/tabellar.js in the npm package
+bin/tabellar.js   starts server/tabellar.ts in a checkout, dist/tabellar.js in a release
 server/
   tabellar.ts   the `tabellar` command: setup, start, serve, open, status, autostart, move, check
   setup.ts      first-run setup: Google client, Outlook app, app-password mailboxes, Ollama and models, cloud providers
@@ -286,6 +276,6 @@ npm start          # rebuild the interface and run the server
 npm run dev        # interface with hot reload, against a running server
 npm run typecheck  # server and interface
 npm link           # put this checkout's `tabellar` command on your PATH
-npm pack           # build the npm package: the interface, and the server as JavaScript in dist/
+npm pack           # build a release's files: the interface, and the server as JavaScript in dist/
 npm run release    # the same files as tabellar-<version>.tar.gz and .zip with SHA256SUMS, published as a GitHub release (needs gh)
 ```

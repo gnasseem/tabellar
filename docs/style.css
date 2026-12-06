@@ -463,6 +463,32 @@ legend {
 .mark .price {
   color: var(--on-tablet);
 }
+.os {
+  display: inline-flex;
+  gap: 4px;
+  margin-bottom: 14px;
+  padding: 4px;
+  border-radius: 12px;
+  background: oklch(0.14 0.008 55);
+}
+.os button {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--on-tablet2);
+  font: 600 15px/1 "Ysabeau Office", system-ui, sans-serif;
+  cursor: pointer;
+}
+.os button[aria-selected="true"] {
+  background: var(--tablet-up);
+  color: var(--on-tablet);
+}
+.get p {
+  margin: 0;
+  color: var(--on-tablet2);
+}
 pre {
   display: flex;
   align-items: center;

@@ -32,6 +32,8 @@ const SCHEMA: Record<string, { cols: Record<string, string>; unique?: string[][]
       brief: "json ! ={}", brief_told: "text",
       // Before a meeting (prep.ts): whether to tell, and the events told about.
       notify_meetings: "bool ! =true", meetings_told: "json ! =[]",
+      // The newest release the user was told is out (update.ts).
+      update_told: "text",
       menu_bar: "bool ! =true",
       copy_codes: "bool ! =true", // a one-time code goes on the clipboard as it arrives (codes.ts)
       // Awake while plugged in, and the last time away, {from, to} (awake.ts).

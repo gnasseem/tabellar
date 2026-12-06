@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="google-site-verification" content="VRTG9i4z17SPZ39mLTiQVFCoi8894YvzUiAGAPw9Cp8" />
     <title>Tabellar handles your mail</title>
-    <meta name="description" content="Tabellar sorts your mail, drafts your replies, keeps your todos and meetings and sends you the day on Telegram. You decide how much it does on its own. Free and open source." />
+    <meta name="description" content="Tabellar sorts your mail, drafts your replies, keeps your todos and meetings and brings the day to Telegram or Slack. You decide how much it does on its own. Free and open source." />
     <meta property="og:title" content="Tabellar handles your mail" />
     <meta property="og:description" content="Sorts it, drafts replies, keeps todos and meetings. You decide how much it does on its own." />
     <meta property="og:image" content="https://gnasseem.github.io/tabellar/img/card.jpg" />
@@ -35,7 +35,7 @@
         <div class="say">
           <h1>Tabellar handles your mail</h1>
           <div>
-            <p>It sorts your mail, drafts replies in your voice, keeps your todos and meetings, and reaches you on Telegram.</p>
+            <p>It sorts your mail, drafts replies in your voice, keeps your todos and meetings, and reaches you on Telegram or Slack.</p>
             <a class="btn" href="#install">Install it free</a>
           </div>
         </div>
@@ -50,15 +50,18 @@
       <section class="tablet does" id="does">
         <h2>Everything your mail needs</h2>
         <ul class="tiles">
-          <li><b>A Brief each morning</b>What needs you today, each line with its answers. Yes, No or Send, without opening anything.</li>
-          <li><b>Replies in your voice</b>Drafted from the whole thread and your past mail, left as choices where only you can decide.</li>
-          <li><b>On your phone, by Telegram</b>Your own bot sends the Brief and new mail that needs you. Answer with a tap.</li>
+          <li><b>A Brief each morning</b>What needs you today, each line with its answer. Send, Yes or Done without opening anything.</li>
+          <li><b>Replies in your voice</b>Drafted from the thread and your past mail. Where only you can decide, it leaves you the choice.</li>
+          <li><b>Telegram and Slack</b>The Brief and new mail on your phone. Tap to answer, or reply in a few words of your own.</li>
+          <li><b>Voice notes</b>Say the reply into Telegram. Tabellar writes it in your style and waits for your yes.</li>
+          <li><b>Hand it to an assistant</b>Pass a line to someone who helps you. Anything that sends as you comes back to you first.</li>
           <li><b>Ask</b>An assistant that knows your mail. It finds, drafts, plans meetings and cleans up your inbox.</li>
-          <li><b>Automations in a sentence</b>"Archive receipts and put them in Money." It reads it once, shows what it would have done, then runs.</li>
-          <li><b>Todos and meetings</b>Taken from mail only when the email says so, with free times offered and the calendar kept.</li>
+          <li><b>Automations in a sentence</b>"Archive receipts and label them Money." Bring your Gmail filters and Outlook rules too.</li>
+          <li><b>Todos and meetings</b>Taken from mail only when the email says so, with free times offered from your calendar.</li>
+          <li><b>Autopilot, person by person</b>Once your drafts to someone go out unchanged, let replies to them send on their own.</li>
           <li><b>Follow-ups</b>Who owes you an answer, two days after you asked.</li>
-          <li><b>Newsletters</b>Every list you get, with one-click unsubscribe.</li>
-          <li><b>For Claude too</b>Connect Claude or another AI program. It can read and prepare, never send.</li>
+          <li><b>The small things</b>Sign-in codes copied as they arrive. Newsletters gone in one click.</li>
+          <li><b>For Claude too</b>Connect Claude or another AI program. It reads and prepares, never sends.</li>
         </ul>
       </section>
 
@@ -106,12 +109,19 @@
               <p class="price">Open source</p>
               <p>On your Mac, a Windows PC or a Linux machine, with a local model or your own API key.</p>
             </div>
-            <div>
-              <pre><code>curl -fsSL https://gnasseem.github.io/tabellar/install.sh | sh</code><button type="button" data-copy="curl -fsSL https://gnasseem.github.io/tabellar/install.sh | sh">Copy</button></pre>
-              <p>Open Terminal (press Command and Space, type Terminal, press Return), paste this line and press Return. It brings what Tabellar needs, puts Tabellar in your Applications folder, then opens its window, where setup takes a few minutes. After that, open it from Launchpad like any app; updates come from Settings. Nothing needs an administrator's password. <a href="install.sh">Read the installer</a>.</p>
-              <p>On Windows, open PowerShell (press the Windows key, type PowerShell, press Return), paste this line and press Return. Tabellar goes in the Start menu and in Settings, Apps, where it is removed like any app. <a href="install.ps1">Read the installer</a>.</p>
-              <pre><code>irm https://gnasseem.github.io/tabellar/install.ps1 | iex</code><button type="button" data-copy="irm https://gnasseem.github.io/tabellar/install.ps1 | iex">Copy</button></pre>
-              <p>Have Node.js 24 already? <code>npm install -g tabellar</code>, then <code>tabellar start</code>.</p>
+            <div class="get">
+              <div class="os" role="tablist" aria-label="Your computer">
+                <button type="button" role="tab" data-os="mac" aria-selected="true">Mac and Linux</button>
+                <button type="button" role="tab" data-os="win" aria-selected="false">Windows</button>
+              </div>
+              <div data-for="mac">
+                <pre><code>curl -fsSL https://gnasseem.github.io/tabellar/install.sh | sh</code><button type="button" data-copy="curl -fsSL https://gnasseem.github.io/tabellar/install.sh | sh">Copy</button></pre>
+                <p>Paste it into Terminal and press Return. Setup takes a few minutes in Tabellar's window. <a href="install.sh">Read the installer</a></p>
+              </div>
+              <div data-for="win" hidden>
+                <pre><code>irm https://gnasseem.github.io/tabellar/install.ps1 | iex</code><button type="button" data-copy="irm https://gnasseem.github.io/tabellar/install.ps1 | iex">Copy</button></pre>
+                <p>Paste it into PowerShell and press Return. Setup takes a few minutes in Tabellar's window. <a href="install.ps1">Read the installer</a></p>
+              </div>
             </div>
           </div>
         </div>
@@ -159,6 +169,13 @@
       }
       for (const input of document.querySelectorAll(".dial input")) input.addEventListener("change", () => show(input.value, true));
       show(document.querySelector(".dial input:checked").value, false);
+      // The installer for this computer, and the other a tap away.
+      const pick = (os) => {
+        for (const t of document.querySelectorAll("[data-os]")) t.setAttribute("aria-selected", String(t.dataset.os === os));
+        for (const d of document.querySelectorAll("[data-for]")) d.hidden = d.dataset.for !== os;
+      };
+      for (const t of document.querySelectorAll("[data-os]")) t.addEventListener("click", () => pick(t.dataset.os));
+      if (/Windows/.test(navigator.userAgent)) pick("win");
       for (const b of document.querySelectorAll("[data-copy]"))
         b.addEventListener("click", async () => {
           try {

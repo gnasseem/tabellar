@@ -7,10 +7,9 @@
 # downloaded from nodejs.org, checked against its published checksum, and kept
 # in ~/.tabellar-runtime, apart from anything else on the machine. Tabellar's
 # latest release comes from GitHub, checked against its SHA256SUMS, into
-# ~/.tabellar-runtime/app (from npm only when GitHub cannot be reached),
-# `tabellar` is linked into ~/.local/bin, and it starts: the window opens and
-# setup goes on there. Nothing needs sudo or npm. `tabellar update` (or
-# Settings, General) brings later releases the same way.
+# ~/.tabellar-runtime/app, `tabellar` is linked into ~/.local/bin, and it
+# starts: the window opens and setup goes on there. Nothing needs sudo.
+# `tabellar update` (or Settings, General) brings later releases the same way.
 set -eu
 
 RUNTIME="$HOME/.tabellar-runtime"
@@ -67,34 +66,24 @@ if [ -z "$NODE" ]; then
 fi
 
 # The latest release: SHA256SUMS names it and holds its checksum. A download
-# that does not match stops here; GitHub out of reach falls back to npm.
-CLI=""
-if curl -fsSL "$RELEASES/latest/download/SHA256SUMS" -o "$tmp/SHA256SUMS" 2>/dev/null; then
-  file="$(grep -o 'tabellar-[0-9][0-9.]*\.tar\.gz' "$tmp/SHA256SUMS" | head -n 1)"
-  [ -n "$file" ] || fail "the latest release lists no tabellar-<version>.tar.gz"
-  version="${file#tabellar-}"
-  version="${version%.tar.gz}"
-  say "Downloading Tabellar $version from GitHub..."
-  curl -fSL --progress-bar "$RELEASES/download/v$version/$file" -o "$tmp/$file" || fail "the download of $file failed"
-  want="$(grep " \*\{0,1\}$file\$" "$tmp/SHA256SUMS" | cut -d ' ' -f 1)"
-  [ "$want" = "$(sha256 "$tmp/$file")" ] || fail "the download of $file does not match its checksum"
-  mkdir "$tmp/app"
-  tar -xzf "$tmp/$file" -C "$tmp/app" --strip-components 1
-  [ -f "$tmp/app/bin/tabellar.js" ] || fail "$file does not hold Tabellar"
-  rm -rf "$APP"
-  mv "$tmp/app" "$APP"
-  # An earlier install from npm is replaced by this one.
-  rm -rf "$RUNTIME/lib/node_modules/tabellar" "$RUNTIME/bin/tabellar"
-  CLI="$APP/bin/tabellar.js"
-else
-  NPM="$(dirname "$NODE")/npm"
-  [ -x "$NPM" ] || NPM="$(command -v npm || true)"
-  [ -n "$NPM" ] || fail "GitHub could not be reached, and there is no npm beside $NODE to install from instead"
-  say "GitHub could not be reached. Installing Tabellar from npm..."
-  PATH="$(dirname "$NODE"):$PATH" "$NPM" install --global --prefix "$RUNTIME" --no-fund --no-audit --no-update-notifier --loglevel=error tabellar || fail "npm could not install tabellar"
-  rm -rf "$APP"
-  CLI="$RUNTIME/lib/node_modules/tabellar/bin/tabellar.js"
-fi
+# that does not match stops here.
+curl -fsSL "$RELEASES/latest/download/SHA256SUMS" -o "$tmp/SHA256SUMS" 2>/dev/null || fail "GitHub could not be reached. Try again in a moment"
+file="$(grep -o 'tabellar-[0-9][0-9.]*\.tar\.gz' "$tmp/SHA256SUMS" | head -n 1)"
+[ -n "$file" ] || fail "the latest release lists no tabellar-<version>.tar.gz"
+version="${file#tabellar-}"
+version="${version%.tar.gz}"
+say "Downloading Tabellar $version from GitHub..."
+curl -fSL --progress-bar "$RELEASES/download/v$version/$file" -o "$tmp/$file" || fail "the download of $file failed"
+want="$(grep " \*\{0,1\}$file\$" "$tmp/SHA256SUMS" | cut -d ' ' -f 1)"
+[ "$want" = "$(sha256 "$tmp/$file")" ] || fail "the download of $file does not match its checksum"
+mkdir "$tmp/app"
+tar -xzf "$tmp/$file" -C "$tmp/app" --strip-components 1
+[ -f "$tmp/app/bin/tabellar.js" ] || fail "$file does not hold Tabellar"
+rm -rf "$APP"
+mv "$tmp/app" "$APP"
+# An earlier install from npm, before releases, is replaced by this one.
+rm -rf "$RUNTIME/lib/node_modules/tabellar" "$RUNTIME/bin/tabellar"
+CLI="$APP/bin/tabellar.js"
 
 mkdir -p "$BIN"
 # The command runs with this Node whatever else is on the PATH.

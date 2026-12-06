@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/outcomes";
 import { here, host, machine } from "@/lib/host";
 import { useApp } from "../AppShell";
-import { LevelControl } from "../Sidebar";
+import { LevelControl, newer } from "../Sidebar";
 import { Group, Row, Switch, useProfile } from "./parts";
 
 async function signOut(all: boolean) {
@@ -15,12 +15,6 @@ async function signOut(all: boolean) {
 
 type Version = { version: string; latest: string | null; cannot: string | null; removable: boolean };
 
-const newer = (a: string, b: string) => {
-  const x = a.split(".").map(Number);
-  const y = b.split(".").map(Number);
-  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
-  return false;
-};
 
 // The version here and, when a newer one is out, its Update. Updating restarts
 // Tabellar; the window reloads once the new version answers. Below it, for
