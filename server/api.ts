@@ -61,6 +61,7 @@ import { wallIn } from "./rules.ts";
 import { answer, applyPref, feedback, namesOf, profileContext, reopen, setPref, type Feedback } from "./profile.ts";
 import * as automations from "./automations.ts";
 import * as telegram from "./telegram.ts";
+import * as push from "./push.ts";
 import * as persona from "./persona.ts";
 import { autostartInstalled, installAutostart, removeAutostart } from "./autostart.ts";
 import { brief, decisions, proofShown } from "./brief.ts";
@@ -246,6 +247,27 @@ export async function handleApi(req: Request, path: string): Promise<Response> {
     //   POST /automations/enable {id, on}     on only once its trial was shown
     //   POST /automations/mode {id, mode}     own or ask
     //   POST /automations/try|delete {id}
+    // ── Web Push (push.ts) ──────────────────────────────────────────────────
+    //   GET  /push                 {key, devices}
+    //   POST /push/subscribe {subscription, device}
+    //   POST /push/unsubscribe {endpoint}
+    //   POST /push/test            a notification to every browser that took it
+    if (path === "/push" && req.method === "GET") {
+      const { data } = await db.from("push_subscriptions").select("endpoint, device, created_at").eq("user_id", userId);
+      return json({ key: push.pushKey(), devices: data ?? [] });
+    }
+    if (path.startsWith("/push/") && req.method === "POST") {
+      const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+      try {
+        if (path === "/push/subscribe") await push.subscribe(userId, b.subscription, String(b.device ?? ""));
+        else if (path === "/push/unsubscribe") await push.unsubscribe(String(b.endpoint ?? ""));
+        else if (path === "/push/test") return json({ took: await push.push({ title: "Tabellar", body: "Notifications reach this device.", url: "/" }) });
+        else return json({ error: "Not found" }, 404);
+        return json({ ok: true });
+      } catch (e) {
+        return json({ error: (e as Error).message }, (e as { status?: number }).status ?? 500);
+      }
+    }
     // ── Telegram (telegram.ts) ──────────────────────────────────────────────
     if (path === "/telegram" && req.method === "GET") return json(await telegram.telegramState(userId));
     if (path.startsWith("/telegram/") && req.method === "POST") {

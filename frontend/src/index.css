@@ -274,6 +274,15 @@
   .iconbtn:disabled {
     @apply pointer-events-none opacity-40;
   }
+  /* On a touchscreen, a finger's worth of height. */
+  @media (pointer: coarse) {
+    .btn-sm {
+      @apply h-9 px-3 text-[13px];
+    }
+    .iconbtn {
+      @apply h-10 w-10;
+    }
+  }
   .link {
     @apply text-xs text-ink2 underline decoration-ink4 underline-offset-[2.5px];
   }

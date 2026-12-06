@@ -289,7 +289,7 @@ export default function BriefingView() {
       {n.options.map((o, i) => (
         <button
           key={o.pick}
-          className={`btn btn-sm max-w-[320px] ${i === 0 && !LETS_GO.test(o.label) ? (on ? "btn-pri" : "") : "btn-plain"}`}
+          className={`btn btn-sm max-w-full md:max-w-[320px] ${i === 0 && !LETS_GO.test(o.label) ? (on ? "btn-pri" : "") : "btn-plain"}`}
           title={o.sends ? "Sends the text above" : o.label}
           onClick={(e) => (e.stopPropagation(), void answer(n, o))}
         >
@@ -521,7 +521,7 @@ export default function BriefingView() {
                       </span>
                     </div>
                   ) : (
-                    <div className="grid gap-2.5">{decisions.map(card)}</div>
+                    <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5">{decisions.map(card)}</div>
                   )}
                   {brief.more > 0 && (
                     <button className="link mt-3 px-1" onClick={() => setAll(true)}>

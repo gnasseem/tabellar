@@ -1,6 +1,7 @@
 // Settings, Notifications, and Hours and calendar, whose working hours are
 // also the notifications' quiet hours.
 import { ChoiceRow, Group, Row, Switch, useProfile } from "./parts";
+import { Push } from "./Push";
 import { Telegram } from "./Telegram";
 
 // Monday first, as the week is read; the stored numbers keep Sunday as 0.
@@ -58,6 +59,7 @@ export function Notifications({ go }: { go: (section: string) => void }) {
           <Switch label="Show sender and summary" on={profile.notification_preview !== false} onChange={(v) => save({ notification_preview: v })} />
         </Row>
       </Group>
+      <Push />
       <Telegram />
     </>
   );

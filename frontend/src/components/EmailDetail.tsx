@@ -523,13 +523,15 @@ export default function EmailDetail({ email, onBack, onArchive, onReply, onMarkU
                   <article key={m.id} className="pb-6 pr-1.5 pt-3">
                     <button className="flex w-full items-baseline gap-2 text-left" onClick={() => messages.length > 1 && toggle(m.id)} aria-expanded>
                       <span className="min-w-0 truncate text-[15px] font-[650] tracking-[-0.01em] text-ink">{name}</span>
-                      {!me && <span className="min-w-0 truncate text-xs text-ink3">{m.sender_email}</span>}
+                      {!me && <span className="hidden min-w-0 truncate text-xs text-ink3 sm:inline">{m.sender_email}</span>}
                       <span className="flex-1" />
                       <time className="flex-none text-xs text-ink3">{fullWhen(m.received_at)}</time>
                     </button>
                     {(m.recipients || m.cc_recipients) && (
                       <p className="mt-0.5 truncate text-xs text-ink3" title={[m.recipients, m.cc_recipients].filter(Boolean).join(", ")}>
-                        To {m.recipients || "you"}
+                        {!me && <span className="sm:hidden">From {m.sender_email}, to </span>}
+                        <span className={me ? "" : "max-sm:hidden"}>To </span>
+                        {m.recipients || "you"}
                         {m.cc_recipients ? `, cc ${m.cc_recipients}` : ""}
                       </p>
                     )}

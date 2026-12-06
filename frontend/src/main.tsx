@@ -26,6 +26,10 @@ setTimeout(() => {
   }
 }, 10_000);
 
+// The service worker (public/sw.js): the built files from the cache, and Web
+// Push, which a phone with Tabellar on its Home Screen takes.
+if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
+
 const root = createRoot(document.getElementById("root")!);
 
 // The first run until it is done (or while no mailbox is connected), then

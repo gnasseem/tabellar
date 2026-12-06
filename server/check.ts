@@ -2726,6 +2726,69 @@ console.log("\nWork mailboxes");
   }
 }
 
+// ── Web Push ────────────────────────────────────────────────────────────────
+console.log("\nWeb Push");
+{
+  const push = await import("./push.ts");
+  const { createECDH, createHmac, createDecipheriv, createPublicKey, verify } = await import("node:crypto");
+  const kept = new Map<string, string>();
+  secrets.get = (ref) => kept.get(ref) ?? null;
+  secrets.set = (ref, value) => void kept.set(ref, value);
+  // RFC 8291's own example, byte for byte.
+  const asKey = createECDH("prime256v1");
+  asKey.setPrivateKey(Buffer.from("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw", "base64url"));
+  const example = push.encrypt(Buffer.from("When I grow up, I want to be a watermelon"), "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", "BTBZMqHH6r4Tts7J_aSIgg", Buffer.from("DGv6ra1nlYgDCS1FRnbzlw", "base64url"), asKey);
+  ok("a message is encrypted as RFC 8291's example is", () =>
+    assert.equal(example.toString("base64url"), "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN"),
+  );
+  // A browser: its own keys, and a push service that opens what it is sent.
+  const browser = createECDH("prime256v1");
+  browser.generateKeys();
+  const auth = Buffer.from("0123456789abcdef");
+  const sub = { endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: { p256dh: browser.getPublicKey().toString("base64url"), auth: auth.toString("base64url") } };
+  const hmac = (k: Buffer, d: Buffer) => createHmac("sha256", k).update(d).digest();
+  const open = (body: Buffer) => {
+    const salt = body.subarray(0, 16);
+    const theirs = body.subarray(21, 21 + body[20]);
+    const ikm = hmac(hmac(auth, browser.computeSecret(theirs)), Buffer.concat([Buffer.from("WebPush: info\0"), browser.getPublicKey(), theirs, Buffer.from([1])]));
+    const prk = hmac(salt, ikm);
+    const text = body.subarray(21 + body[20]);
+    const d = createDecipheriv("aes-128-gcm", hmac(prk, Buffer.from("Content-Encoding: aes128gcm\0\x01")).subarray(0, 16), hmac(prk, Buffer.from("Content-Encoding: nonce\0\x01")).subarray(0, 12));
+    d.setAuthTag(text.subarray(-16));
+    const plain = Buffer.concat([d.update(text.subarray(0, -16)), d.final()]);
+    return JSON.parse(plain.subarray(0, -1).toString("utf8"));
+  };
+  const got: { url: string; headers: Record<string, string>; message: any }[] = [];
+  let answer = 201;
+  push.pushWire.fetch = async (url, init) => {
+    got.push({ url, headers: init.headers as Record<string, string>, message: open(Buffer.from(init.body as Uint8Array)) });
+    return new Response(null, { status: answer });
+  };
+  const pushUser = randomUUID();
+  const refused = await push.subscribe(pushUser, { ...sub, endpoint: "https://127.0.0.1/x" }, "x").then(() => "kept", (e) => (e as { status?: number }).status);
+  await push.subscribe(pushUser, sub, "Safari on iPhone");
+  await push.subscribe(pushUser, sub, "Safari on iPhone");
+  const took = await push.push({ title: "Ann", body: "Can you send the form?", url: "/" });
+  const [jwt, k] = got[0].headers.Authorization.replace(/^vapid t=/, "").split(", k=");
+  const [h, p, sig] = jwt.split(".");
+  const publicKey = createPublicKey({ key: { kty: "EC", crv: "P-256", x: Buffer.from(k, "base64url").subarray(1, 33).toString("base64url"), y: Buffer.from(k, "base64url").subarray(33).toString("base64url") }, format: "jwk" });
+  const claims = JSON.parse(Buffer.from(p, "base64url").toString("utf8"));
+  answer = 410;
+  await push.push({ title: "x", body: "y" });
+  const { data: left } = await db.from("push_subscriptions").select("id").eq("user_id", pushUser);
+  ok("a browser gets the message only it can open, signed with this server's key; a gone one is dropped", () => {
+    assert.equal(refused, 400, "only a browser's push service is posted to");
+    assert.equal(took, 1, "one subscription per browser");
+    assert.deepEqual(got[0].message, { title: "Ann", body: "Can you send the form?", url: "/" });
+    assert.equal(got[0].headers["Content-Encoding"], "aes128gcm");
+    assert.equal(k, push.pushKey());
+    assert.ok(verify("sha256", Buffer.from(`${h}.${p}`), { key: publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(sig, "base64url")));
+    assert.equal(claims.aud, "https://fcm.googleapis.com");
+    assert.ok(claims.exp > Date.now() / 1000 && claims.exp <= Date.now() / 1000 + 24 * 3600);
+    assert.equal(left?.length, 0);
+  });
+}
+
 // ── Telegram ────────────────────────────────────────────────────────────────
 console.log("\nTelegram");
 const telegram = await import("./telegram.ts");

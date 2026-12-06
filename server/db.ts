@@ -288,6 +288,14 @@ const SCHEMA: Record<string, { cols: Record<string, string>; unique?: string[][]
       relay: "bool ! =false",
     },
   },
+  // Browsers that take Web Push (push.ts): the push service's address and the
+  // browser's keys for encrypting to it.
+  push_subscriptions: {
+    cols: {
+      id: "uuid pk =uuid", user_id: "uuid !", endpoint: "text !", p256dh: "text !", auth: "text !", device: "text",
+      created_at: "time ! =now",
+    },
+  },
   // Ask: one row per conversation, its messages kept whole.
   conversations: {
     cols: {

@@ -53,6 +53,7 @@ todo*.md
 # Tool artifacts
 .playwright-mcp/
 *.png
+!frontend/public/*.png
 
 # Graphify knowledge graph outputs
 graphify-out/

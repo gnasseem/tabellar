@@ -39,6 +39,7 @@ import { beat, startKeepAwake } from "./awake.ts";
 import { startMenuBar } from "./menubar.ts";
 import { CHANNELS, desktop } from "./notify.ts";
 import { startTelegram } from "./telegram.ts";
+import { startPush } from "./push.ts";
 import { addPasskey, challenge, checkPasskey, cookieFor, endSession, isFirstCode, isSession, PUBLIC_HEADERS, publicUrl, SESSION_COOKIE, signInPage, startSession } from "./access.ts";
 import { spawn } from "node:child_process";
 
@@ -55,6 +56,7 @@ const MIME: Record<string, string> = {
   ".ico": "image/x-icon",
   ".woff2": "font/woff2",
   ".json": "application/json",
+  ".webmanifest": "application/manifest+json",
 };
 
 function sameSecret(a: string | undefined, b: string): boolean {
@@ -365,6 +367,7 @@ export function startServer({ headless = false, stop = () => {} } = {}): Promise
       const stopKeepAwake = headless ? () => {} : startKeepAwake();
       const stopMenuBar = headless ? () => {} : startMenuBar(() => openInBrowser(`http://127.0.0.1:${port}/?code=${mintLoginCode()}`));
       const stopTelegram = startTelegram();
+      const stopPush = startPush();
       resolve({
         port,
         // What is being sent is let finish, for a few seconds.
@@ -373,6 +376,7 @@ export function startServer({ headless = false, stop = () => {} } = {}): Promise
           stopMenuBar();
           stopKeepAwake();
           stopTelegram();
+          stopPush();
           clearInterval(timer);
           server.close();
           await Promise.race([sending, new Promise((r) => setTimeout(r, 8_000))]);
