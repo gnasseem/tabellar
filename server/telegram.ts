@@ -22,6 +22,7 @@
 // sent as it is, never as markup, and links in it are not fetched.
 
 import { randomBytes, randomInt } from "node:crypto";
+import { MOST_SECONDS, transcribe, voiceWire } from "./voice.ts";
 import { answer, emailOfKey, forwardInWords, options, replyInWords, undoAnswer, type Options } from "./answers.ts";
 import { askTabellar } from "./ask.ts";
 import { brief, briefSettings, type Brief, type NeedItem, type WaitingItem } from "./brief.ts";
@@ -66,6 +67,7 @@ const HELP = [
   "• Reply (or Rewrite, under a draft) asks what to say: answer in a few words (\"Thursday works, send the deck\") and Tabellar writes it in your style for your yes. Forward hands it on: start with their name (\"Sam: can you take this by Friday?\").",
   "• Or reply to any message about an email: words are what to answer, a question (\"what is the deadline?\") is answered from the email, \"forward to Sam ...\" hands it on.",
   "• /news is what came in that is worth knowing, /handled what Tabellar dealt with without you.",
+  "• A voice note works like words: under a card it is what to answer, on its own it is a question to Tabellar.",
   "• Write anything else to ask about your mail: \"what did Sam send this week?\", \"draft a note to Lee about the budget\".",
   "• \"Remember ...\" keeps something for good. \"From now on ...\" makes an automation. \"Stop showing who I wait on\" changes the Brief.",
   "• /pause stops everything, /resume starts it again.",
@@ -1018,10 +1020,15 @@ async function onUpdate(u: Row): Promise<void> {
   if (!m || m.chat?.type !== "private" || m.from?.id !== m.chat.id) return;
   if (!s.chat) return pair(s, m);
   if (m.chat.id !== s.chat) return;
-  const text = String(m.text ?? "").trim();
-  if (!text) return void (await say(s, "Only text can be read here."));
   // Someone else's words are not the user's: what they ask for is not done.
   if (m.forward_origin || m.forward_date || m.via_bot) return void (await say(s, "Forwarded messages are not read here. Write it yourself."));
+  const voice = (m.voice ?? m.audio) as Row | undefined;
+  if (voice) {
+    asking = asking.then(() => heard(s, m, voice)).catch((e) => console.error("[telegram] voice:", (e as Error).message));
+    return;
+  }
+  const text = String(m.text ?? "").trim();
+  if (!text) return void (await say(s, "Only text and voice notes can be read here."));
   const command = text.toLowerCase().replace(/^\//, "").replace(/@\w+$/, "");
   if (command === "brief") return sendBrief(s);
   if (command === "today") return post(s, await todayMessage(s.user_id));
@@ -1035,11 +1042,39 @@ async function onUpdate(u: Row): Promise<void> {
   }
   if (command === "help" || command === "start") return void (await call(s, "sendMessage", { chat_id: s.chat, text: HELP, reply_markup: KEYS }));
   if (text.startsWith("/")) return void (await say(s, HELP));
-  // A reply to a message about an email is what to answer it.
+  // Asked one after the other, with the buttons still answered meanwhile.
+  asking = asking.then(() => wordsFrom(s, m, text)).catch((e) => console.error("[telegram] ask:", (e as Error).message));
+}
+
+// A reply to a message about an email is what to answer it; anything else is Ask.
+function wordsFrom(s: State, m: Row, text: string): Promise<void> {
   const to = (m.reply_to_message as Row | undefined)?.message_id;
   const held = to ? s.messages.find((x) => x.id === to) : null;
-  // Asked one after the other, with the buttons still answered meanwhile.
-  asking = asking.then(() => (held ? answerIn(held, text) : askFor(text))).catch((e) => console.error("[telegram] ask:", (e as Error).message));
+  return held ? answerIn(held, text) : askFor(text);
+}
+
+// A voice note: fetched from Telegram, turned into text (voice.ts), said back
+// so the user sees what was heard, then taken as if it had been written.
+async function heard(s: State, m: Row, voice: Row): Promise<void> {
+  if (Number(voice.duration) > MOST_SECONDS) return void (await say(s, `That voice note is longer than ${MOST_SECONDS / 60} minutes. Say it in a shorter one.`));
+  if (Number(voice.file_size) > 20 * 1_048_576) return void (await say(s, "That voice note is too large for a bot to fetch."));
+  const typing = () => void call(s, "sendChatAction", { chat_id: s.chat, action: "typing" }).catch(() => {});
+  typing();
+  const timer = setInterval(typing, 4_500);
+  let text: string;
+  try {
+    const file = (await call(s, "getFile", { file_id: voice.file_id })) as { file_path?: string };
+    if (!file.file_path) throw new Error("Telegram did not give the voice note.");
+    const r = await voiceWire.fetch(`${viaPlus ? `${wire.plus}/tg/file` : `${wire.base}/file`}/bot${secrets.get(s.token_ref)}/${file.file_path}`, { method: "GET" });
+    if (!r.ok) throw new Error(`Telegram answered ${r.status} for the voice note.`);
+    text = await transcribe(Buffer.from(await r.arrayBuffer()));
+  } catch (e) {
+    return void (await say(s, (e as Error).message));
+  } finally {
+    clearInterval(timer);
+  }
+  await call(s, "sendMessage", { chat_id: s.chat, text: `Heard: “${clip(text, 3_900)}”`, reply_parameters: { message_id: m.message_id, allow_sending_without_reply: true }, link_preview_options: { is_disabled: true } }).catch(() => {});
+  await wordsFrom((await state()) ?? s, m, text);
 }
 
 // Words under a card that are a question to Tabellar, not what to reply:

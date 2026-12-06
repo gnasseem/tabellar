@@ -483,10 +483,13 @@ async function claimed(username: string, claim: string): Promise<string | null> 
 // for it reaches its own bot through here: the request is passed on as it is,
 // only to api.telegram.org, only the methods Tabellar uses, and nothing of it
 // is written down.
-const RELAYED = new Set(["getMe", "deleteWebhook", "setMyCommands", "getUpdates", "sendMessage", "editMessageText", "editMessageReplyMarkup", "answerCallbackQuery", "sendChatAction", "deleteMessage", "sendDocument"]);
+const RELAYED = new Set(["getMe", "deleteWebhook", "setMyCommands", "getUpdates", "sendMessage", "editMessageText", "editMessageReplyMarkup", "answerCallbackQuery", "sendChatAction", "deleteMessage", "sendDocument", "getFile"]);
 // An attachment the user pressed for goes as a form, up to 20 MB.
 const FILE_MOST = 20 * 1_048_576;
 const RELAY_PATH = /^\/tg\/bot(\d{5,20}:[\w-]{30,60})\/(\w+)$/;
+// A voice note the user sent, fetched to be turned into text: Telegram's file
+// address, read only, the size Telegram lets a bot fetch.
+const RELAY_FILE = /^\/tg\/file\/bot(\d{5,20}:[\w-]{30,60})\/([\w-]{1,40}\/[\w.-]{1,80})$/;
 const relayWire = { fetch: (url: string, init: RequestInit) => fetch(url, { ...init, signal: AbortSignal.timeout(75_000) }) };
 
 async function relay(req: IncomingMessage, token: string, method: string): Promise<{ status: number; body: string }> {
@@ -497,6 +500,12 @@ async function relay(req: IncomingMessage, token: string, method: string): Promi
   const body = await bodyOf(req, file ? FILE_MOST : 64_000);
   const r = await relayWire.fetch(`https://api.telegram.org/bot${token}/${method}`, { method: "POST", headers: { "Content-Type": file ? type : "application/json" }, body: file ? new Uint8Array(body) : body.length ? body.toString("utf8") : "{}", redirect: "error" });
   return { status: r.status, body: await r.text() };
+}
+
+async function relayFile(token: string, path: string): Promise<{ status: number; body: Buffer }> {
+  const r = await relayWire.fetch(`https://api.telegram.org/file/bot${token}/${path}`, { method: "GET", redirect: "error" });
+  const body = Buffer.from(await r.arrayBuffer());
+  return body.length > FILE_MOST ? { status: 413, body: Buffer.from("Too large") } : { status: r.status, body };
 }
 
 // ── The dashboard ───────────────────────────────────────────────────────────
@@ -595,6 +604,12 @@ const server = createServer(async (req, res) => {
     if (relayed) {
       const r = await relay(req, relayed[1], relayed[2]);
       return send(r.status, r.body, "application/json");
+    }
+    const file = req.method === "GET" ? RELAY_FILE.exec(url.pathname) : null;
+    if (file) {
+      const r = await relayFile(file[1], file[2]);
+      res.writeHead(r.status, { ...HEADERS, "Content-Type": "application/octet-stream" });
+      return void res.end(r.body);
     }
     if (req.method === "POST" && url.pathname.startsWith("/api/telegram/")) {
       const b = JSON.parse((await bodyOf(req, 4096)).toString("utf8") || "{}");

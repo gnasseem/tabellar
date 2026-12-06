@@ -2917,6 +2917,7 @@ const fakeTelegram = httpServer((req, res) => {
   const chunks: Buffer[] = [];
   req.on("data", (d: Buffer) => chunks.push(d));
   req.on("end", async () => {
+    if (req.url === `/file/bot${tgToken}/voice/file_1.oga`) return res.end(Buffer.from("OggS fake voice"));
     // Reached straight, or through Tabellar+'s relay (/tg), which passes it on as it is.
     const [, token, method] = req.url!.replace(/^\/tg(?=\/bot)/, "").match(/^\/bot([^/]+)\/(\w+)$/) ?? [];
     const type = String(req.headers["content-type"] ?? "");
@@ -2933,7 +2934,7 @@ const fakeTelegram = httpServer((req, res) => {
     if (method === "sendMessage" && tgDown-- > 0) return void req.socket.destroy();
     const id = method === "sendMessage" ? ++tgMessageId : 0;
     tgCalls.push({ method, body, id });
-    reply(200, { result: method === "getMe" ? { id: 123456789, username: "iris_mail_bot" } : method === "sendMessage" ? { message_id: id } : true });
+    reply(200, { result: method === "getMe" ? { id: 123456789, username: "iris_mail_bot" } : method === "sendMessage" ? { message_id: id } : method === "getFile" ? { file_id: body.file_id, file_path: "voice/file_1.oga" } : true });
   });
 });
 await new Promise<void>((r) => fakeTelegram.listen(0, "127.0.0.1", r));
@@ -3352,6 +3353,38 @@ ok("/pause and /resume, Waiting and Replies from the keyboard, help, and remembe
   assert.deepEqual(tgHelp.reply_markup.keyboard.flat().map((k: { text: string }) => k.text), ["Brief", "Today", "Replies", "Waiting"]);
   assert.deepEqual(tgKeptPref, [{ kind: "fact", value: "I never take calls before 10" }]);
 });
+
+// Voice notes, heard by a cloud service with a key here (a fake one).
+{
+  const { voiceWire } = await import("./voice.ts");
+  const realFetch = voiceWire.fetch;
+  const heardBy: string[] = [];
+  voiceWire.run = async () => Promise.reject(new Error("not installed"));
+  voiceWire.fetch = async (url: string, init: RequestInit) => {
+    if (!url.startsWith("https://api.groq.com/")) return realFetch(url, init);
+    const f = init.body as FormData;
+    heardBy.push(`${f.get("model")} ${Buffer.from(await (f.get("file") as Blob).arrayBuffer()).toString("latin1")}`);
+    return new Response(JSON.stringify({ text: "Remember that I prefer morning meetings" }), { status: 200 });
+  };
+  const tgVoice = (duration = 4) => tgGive({ message: { message_id: 9, from: { id: IRIS }, chat: { id: IRIS, type: "private" }, voice: { file_id: "v1", duration, file_size: 2000, mime_type: "audio/ogg" } } });
+  tgVoice();
+  await until("no way to hear it", () => /^Voice notes need something/.test(last().text));
+  tgKept.set("model-api-key:groq", "gsk_fake");
+  tgVoice(400);
+  await until("too long", () => /longer than 5 minutes/.test(last().text));
+  const tgVoiceFrom = outs().length;
+  tgVoice();
+  await until("kept from the voice note", () => /^Kept:/.test(last().text));
+  const said = sentFrom(tgVoiceFrom).map((c) => c.body.text);
+  const keptPref = (await db.from("preferences").select("value").eq("user_id", ansUser).eq("source", "ask").eq("value", "I prefer morning meetings")).data!;
+  ok("a voice note is heard, said back, and taken as if written; one that cannot be heard says how to make it work", () => {
+    assert.deepEqual(heardBy, ["whisper-large-v3-turbo OggS fake voice"]);
+    assert.equal(said[0], "Heard: “Remember that I prefer morning meetings”");
+    assert.equal(keptPref.length, 1);
+  });
+  tgKept.delete("model-api-key:groq");
+  voiceWire.fetch = realFetch;
+}
 
 // Read on after a restart, never twice.
 const tgBefore = outs().length;
