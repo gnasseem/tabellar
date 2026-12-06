@@ -9,6 +9,7 @@ import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { DEFAULT_HOME, ENV_FILE, HOME, MAC, sibling } from "./config.ts";
+import { APP_EXEC, BUNDLE_ID, appRunsThis } from "./macapp.ts";
 
 const LABEL = "com.tabellar.server";
 const PLIST = join(homedir(), "Library", "LaunchAgents", `${LABEL}.plist`);
@@ -18,7 +19,7 @@ const CLI = sibling("tabellar");
 // Node by a path that survives an update. Homebrew's own path names the
 // version (/opt/homebrew/Cellar/node/25.8.1/bin/node) and is deleted with it;
 // the link in its bin folder stays.
-function nodePath(): string {
+export function nodePath(): string {
   for (const link of ["/opt/homebrew/bin/node", "/usr/local/bin/node"]) {
     try {
       if (realpathSync(link) === realpathSync(process.execPath)) return link;
@@ -44,16 +45,32 @@ export function autostartHere(): boolean {
   return HOME === (set ?? DEFAULT_HOME) || xml(HOME) === set;
 }
 
+// What the login item runs: Tabellar.app when it runs this install, so Login
+// Items shows Tabellar, else Node on the command.
+function programArguments(): string[] {
+  return appRunsThis() ? [APP_EXEC, "start", "--no-open"] : [nodePath(), CLI, "start", "--no-open"];
+}
+const programXml = (args: string[]) => `<key>ProgramArguments</key>\n  <array>\n${args.map((a) => `    <string>${xml(a)}</string>`).join("\n")}\n  </array>`;
+
 // A login item made by an install at another path (the installer once put
-// Tabellar under npm's folder) is pointed at this one, its settings kept.
+// Tabellar under npm's folder), or from before Tabellar.app, is pointed at
+// what runs this one, its settings kept.
 export function repointAutostart(): void {
   if (!autostartInstalled()) return;
   const file = MAC ? PLIST : UNIT;
   const text = readFileSync(file, "utf8");
-  const old = MAC ? text.match(/<array>\s*<string>.*?<\/string>\s*<string>(.*?)<\/string>/)?.[1] : text.match(/^ExecStart="(?:[^"\\]|\\.)*" "((?:[^"\\]|\\.)*)"/m)?.[1];
-  const now = MAC ? xml(CLI) : CLI.replace(/[\\"]/g, "\\$&").replace(/%/g, "%%").replace(/\$/g, "$$$$");
-  if (!old || old === now) return;
-  writeFileSync(file, text.replace(old, () => now));
+  let next = text;
+  if (MAC) {
+    const block = /<key>ProgramArguments<\/key>\s*<array>[\s\S]*?<\/array>/;
+    next = text.replace(block, () => programXml(programArguments()));
+    if (appRunsThis() && !next.includes("AssociatedBundleIdentifiers")) next = next.replace("<key>EnvironmentVariables</key>", `<key>AssociatedBundleIdentifiers</key><string>${BUNDLE_ID}</string>\n  <key>EnvironmentVariables</key>`);
+  } else {
+    const old = text.match(/^ExecStart="(?:[^"\\]|\\.)*" "((?:[^"\\]|\\.)*)"/m)?.[1];
+    const now = CLI.replace(/[\\"]/g, "\\$&").replace(/%/g, "%%").replace(/\$/g, "$$$$");
+    if (old) next = text.replace(old, () => now);
+  }
+  if (next === text) return;
+  writeFileSync(file, next);
   if (MAC) {
     spawnSync("launchctl", ["bootout", `${DOMAIN}/${LABEL}`], { stdio: "ignore" });
     spawnSync("launchctl", ["bootstrap", DOMAIN, PLIST], { stdio: "ignore" });
@@ -72,13 +89,7 @@ export function autostartPlist(): string {
 <plist version="1.0">
 <dict>
   <key>Label</key><string>${LABEL}</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>${xml(nodePath())}</string>
-    <string>${xml(CLI)}</string>
-    <string>start</string>
-    <string>--no-open</string>
-  </array>
+  ${programXml(programArguments())}${appRunsThis() ? `\n  <key>AssociatedBundleIdentifiers</key><string>${BUNDLE_ID}</string>` : ""}
   <key>EnvironmentVariables</key>
   <dict>
 ${Object.entries(env).map(([k, v]) => `    <key>${k}</key><string>${xml(v)}</string>`).join("\n")}

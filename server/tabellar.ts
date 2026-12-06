@@ -20,6 +20,8 @@
 //   tabellar mcp      What Tabellar knows and may do, for Claude and other AI
 //                     programs that start it themselves (it never sends)
 //   tabellar update   The latest release from GitHub, then a restart
+//   tabellar uninstall [--data]   Remove what the installer put here; with
+//                     --data also your mail copy, settings and sign-ins
 //   tabellar check    Safety checks, with planted-instruction emails
 
 import { createInterface } from "node:readline/promises";
@@ -322,6 +324,8 @@ async function start(headless: boolean) {
     }
   }
   if (!lock()) throw new Error(`Another Tabellar is running on ${HOME}.`);
+  // Tabellar.app, made or brought up to date with this install.
+  if (MAC) (await import("./macapp.ts")).makeMacApp();
   if (file && existsSync(file)) {
     const { unpack } = await import("./move.ts");
     const deleted = unpack(file, process.env.TABELLAR_MOVE_PASSPHRASE || (await askSecret("The passphrase the file was written with:")));
@@ -472,6 +476,29 @@ async function update() {
   console.log(`Tabellar ${release.version} is installed.`);
 }
 
+// Removes what the installer put here, after stopping Tabellar and its login
+// item; with --data also the data folder and every sign-in. --yes is the
+// window's, which has asked already.
+async function uninstall() {
+  const { cannotRemove, removeInstall } = await import("./update.ts");
+  const why = cannotRemove();
+  if (why) throw new Error(why);
+  const data = args.includes("--data");
+  if (!args.includes("--yes")) {
+    const what = data ? "Tabellar, your copy of your mail, its settings and every sign-in" : "Tabellar (your mail copy and settings stay in ~/.tabellar)";
+    if (!(await yes(`Remove ${what} from this ${MAC ? "Mac" : "machine"}?`, false))) return process.stdin.pause();
+    process.stdin.pause();
+  }
+  if (await running()) {
+    await fetch(`${baseUrl()}/stop`, { method: "POST", headers: { Authorization: `Bearer ${accessToken()}` } });
+    for (let i = 0; i < 150 && (await running()); i++) await new Promise((r) => setTimeout(r, 200));
+  }
+  if (autostartHere()) removeAutostart();
+  await new Promise((r) => setTimeout(r, 1000));
+  await removeInstall(data);
+  console.log(data ? "Tabellar and everything it kept are removed." : "Tabellar is removed. Your mail copy and settings are still in ~/.tabellar.");
+}
+
 // Runs check.ts against a throwaway data folder, carrying over only the model
 // settings so the planted emails can also go through the real model.
 function check() {
@@ -501,9 +528,11 @@ try {
   else if (command === "autostart") await autostart();
   else if (command === "mcp") await (await import("./mcp.ts")).serveMcp();
   else if (command === "update") await update();
+  else if (command === "uninstall") await uninstall();
+  else if (command === "app") console.log((await import("./macapp.ts")).makeMacApp() ? "Tabellar is in Applications." : "Tabellar.app is made only for an install on a Mac from the installer.");
   else if (command === "check") check();
   else {
-    console.log("Usage: tabellar <setup|start|restart|update|serve|open|status|autostart|move|mcp|check>, or tabellar setup plus <code>");
+    console.log("Usage: tabellar <setup|start|restart|update|uninstall|serve|open|status|autostart|move|mcp|check>, or tabellar setup plus <code>");
     process.exitCode = command === "help" ? 0 : 1;
   }
 } catch (e) {

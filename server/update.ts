@@ -8,9 +8,10 @@
 import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HOME, sibling } from "./config.ts";
+import { HOME, KEYCHAIN, sibling } from "./config.ts";
 
 // TABELLAR_RELEASES points elsewhere for a test; it has the same shape as GitHub's.
 const RELEASES = process.env.TABELLAR_RELEASES || "https://github.com/gnasseem/tabellar/releases";
@@ -100,7 +101,44 @@ export async function install(release: Release): Promise<void> {
 // process of its own so it outlives this one. A server started by `serve`
 // comes back headless.
 export function restartLater(): void {
-  const log = openSync(join(HOME, "server.log"), "a");
   const serve = process.argv.includes("serve") || process.argv.includes("--serve") ? ["--serve"] : [];
-  spawn(process.execPath, [sibling("tabellar"), "restart", "--no-open", ...serve], { detached: true, stdio: ["ignore", log, log], env: process.env }).unref();
+  runCommand(["restart", "--no-open", ...serve]);
+}
+
+// The tabellar command in a process of its own, which outlives this one.
+export function runCommand(args: string[]): void {
+  const log = openSync(join(HOME, "server.log"), "a");
+  spawn(process.execPath, [sibling("tabellar"), ...args], { detached: true, stdio: ["ignore", log, log], env: process.env }).unref();
+}
+
+// ── Removing Tabellar ───────────────────────────────────────────────────────
+
+const RUNTIME = join(homedir(), ".tabellar-runtime");
+
+// Why this copy cannot remove itself, or null: only what the installer put in
+// ~/.tabellar-runtime can.
+export function cannotRemove(): string | null {
+  return ROOT.startsWith(`${RUNTIME}/`) ? null : "This copy was not installed by Tabellar's installer. Remove it the way it was installed: a checkout by deleting its folder, npm with npm uninstall -g tabellar.";
+}
+
+// Everything the installer put here: ~/.tabellar-runtime (this install and
+// its Node), Tabellar.app and the command in ~/.local/bin. With data, also
+// the data folder, every secret, and each mailbox's sign-in, revoked where
+// the provider allows. The server is stopped and the login item removed
+// before this.
+export async function removeInstall(data: boolean): Promise<void> {
+  const why = cannotRemove();
+  if (why) throw new Error(why);
+  if (data) {
+    const { db } = await import("./db.ts");
+    const { mail } = await import("./providers.ts");
+    const { data: accounts } = await db.from("accounts").select("*");
+    for (const a of accounts ?? []) await mail(a as never).disconnect(a as never).catch(() => {});
+    if (KEYCHAIN) for (let i = 0; i < 200 && spawnSync("security", ["delete-generic-password", "-s", "tabellar"], { stdio: "ignore" }).status === 0; i++);
+    rmSync(HOME, { recursive: true, force: true });
+  }
+  (await import("./macapp.ts")).removeMacApp();
+  const bin = join(homedir(), ".local", "bin", "tabellar");
+  if (existsSync(bin) && readFileSync(bin, "utf8").includes(RUNTIME)) rmSync(bin, { force: true });
+  rmSync(RUNTIME, { recursive: true, force: true });
 }

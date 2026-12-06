@@ -104,6 +104,13 @@ exec "$NODE" "$CLI" "\$@"
 EOF
 chmod +x "$BIN/tabellar"
 
+# On a Mac, Tabellar.app in ~/Applications, made here so macOS opens it as it
+# is: Launchpad, Spotlight and the Dock find it, and nothing after this needs
+# Terminal (updates come from Settings).
+if [ "$os" = darwin ] && "$BIN/tabellar" app >/dev/null 2>&1; then
+  say "Tabellar is in your Applications folder and in Launchpad."
+fi
+
 # ~/.local/bin on the PATH of new terminals: in the shell files there are,
 # else in the one the system's shell reads.
 case ":$PATH:" in

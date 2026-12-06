@@ -24,6 +24,7 @@
 //   POST /agent/step|answer|execute|cancel   The agent (started from /chat)
 //   GET  /engine/status, POST /engine/autostart, POST /mail/state
 //   GET|POST /update            The version here and the latest release; install it and restart
+//   POST /uninstall {data}      Remove Tabellar (with data: its mail copy, settings and sign-ins)
 //   POST /snooze, POST /snooze/back          Hide an email until a time or an answer
 //   GET  /files/search          Attachments in the mailboxes beyond the mail kept here
 //   POST /calendar/prep         The last thread with a meeting's people and what is open
@@ -110,7 +111,7 @@ export async function handleApi(req: Request, path: string): Promise<Response> {
     if (path === "/update" && req.method === "GET") {
       const why = updates.cannotUpdate();
       const release = await updates.latest().catch(() => null);
-      return json({ version: updates.VERSION, latest: release?.version ?? null, cannot: why });
+      return json({ version: updates.VERSION, latest: release?.version ?? null, cannot: why, removable: !updates.cannotRemove() });
     }
     if (path === "/update" && req.method === "POST") {
       const release = await updates.latest(true);
@@ -118,6 +119,14 @@ export async function handleApi(req: Request, path: string): Promise<Response> {
       await updates.install(release);
       setTimeout(updates.restartLater, 200);
       return json({ version: release.version, restarting: true });
+    }
+    // Removes Tabellar, from a process of its own that stops this one first.
+    if (path === "/uninstall" && req.method === "POST") {
+      const why = updates.cannotRemove();
+      if (why) return json({ error: why }, 400);
+      const { data } = await req.json();
+      setTimeout(() => updates.runCommand(["uninstall", "--yes", ...(data === true ? ["--data"] : [])]), 200);
+      return json({ ok: true });
     }
     const userId = await getUserId(req);
 

@@ -3,7 +3,7 @@
 // first-run steps.
 import { useEffect, useState } from "react";
 import { api } from "@/lib/outcomes";
-import { host } from "@/lib/host";
+import { here, host } from "@/lib/host";
 import { useApp } from "../AppShell";
 import { LevelControl } from "../Sidebar";
 import { Group, Row, Switch, useProfile } from "./parts";
@@ -13,7 +13,7 @@ async function signOut(all: boolean) {
   window.location.replace("/");
 }
 
-type Version = { version: string; latest: string | null; cannot: string | null };
+type Version = { version: string; latest: string | null; cannot: string | null; removable: boolean };
 
 const newer = (a: string, b: string) => {
   const x = a.split(".").map(Number);
@@ -23,11 +23,13 @@ const newer = (a: string, b: string) => {
 };
 
 // The version here and, when a newer one is out, its Update. Updating restarts
-// Tabellar; the window reloads once the new version answers.
+// Tabellar; the window reloads once the new version answers. Below it, for
+// an install from the installer, Remove Tabellar.
 function VersionRow() {
   const { addToast } = useApp();
   const [v, setV] = useState<Version | null>(null);
   const [updating, setUpdating] = useState(false);
+  const [removed, setRemoved] = useState(false);
   useEffect(() => {
     api("/update").then(setV).catch(() => setV(null));
   }, []);
@@ -49,14 +51,35 @@ function VersionRow() {
       setUpdating(false);
     }
   };
+  const remove = async () => {
+    if (!window.confirm(`Remove Tabellar from ${here()}?\n\nIt stops, and the app, its login item and the tabellar command are removed. Your mailboxes are not changed.`)) return;
+    const data = window.confirm("Also delete your copy of your mail, Tabellar's settings and every sign-in?\n\nOK deletes them for good. Cancel keeps them in ~/.tabellar, for installing again later.");
+    try {
+      await api("/uninstall", { data });
+      setRemoved(true);
+    } catch (e) {
+      addToast("error", (e as Error).message);
+    }
+  };
   return (
-    <Row name={`Version ${v.version}`} text={out ? (v.cannot ? `${out} is out. ${v.cannot}` : `${out} is out.`) : undefined}>
-      {out && !v.cannot && (
-        <button className="btn" disabled={updating} onClick={update}>
-          {updating ? "Updating" : "Update"}
-        </button>
+    <>
+      <Row name={`Version ${v.version}`} text={out ? (v.cannot ? `${out} is out. ${v.cannot}` : `${out} is out.`) : undefined}>
+        {out && !v.cannot && (
+          <button className="btn" disabled={updating} onClick={update}>
+            {updating ? "Updating" : "Update"}
+          </button>
+        )}
+      </Row>
+      {v.removable && (
+        <Row name="Remove Tabellar" text={removed ? "Removed. This window can be closed." : undefined}>
+          {!removed && (
+            <button className="btn" onClick={remove}>
+              Remove
+            </button>
+          )}
+        </Row>
       )}
-    </Row>
+    </>
   );
 }
 

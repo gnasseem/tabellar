@@ -49,7 +49,7 @@ In Terminal:
 curl -fsSL https://gnasseem.github.io/tabellar/install.sh | sh
 ```
 
-The installer ([docs/install.sh](docs/install.sh)) uses the Node.js 24 already there, or downloads it from nodejs.org, checks it against its published checksum and keeps it in `~/.tabellar-runtime`; downloads Tabellar's latest release from GitHub there, checked against the release's `SHA256SUMS` (from npm only when GitHub cannot be reached); links `tabellar` into `~/.local/bin`, and starts it. Nothing needs sudo or npm. With Node.js 24 already installed, npm works too:
+The installer ([docs/install.sh](docs/install.sh)) uses the Node.js 24 already there, or downloads it from nodejs.org, checks it against its published checksum and keeps it in `~/.tabellar-runtime`; downloads Tabellar's latest release from GitHub there, checked against the release's `SHA256SUMS` (from npm only when GitHub cannot be reached); links `tabellar` into `~/.local/bin`; on a Mac puts **Tabellar.app** in `~/Applications`, so Launchpad, Spotlight and the Dock find it; and starts it. Nothing needs sudo or npm. Tabellar.app is made on your Mac, so macOS opens it without the warning a downloaded app gets: opened, it shows the window of the running Tabellar or starts it. With Node.js 24 already installed, npm works too:
 
 ```bash
 npm install -g tabellar
@@ -71,6 +71,8 @@ tabellar start
 After that, `tabellar start` runs Tabellar (Ctrl-C stops it, and so does closing its terminal window; with **Start at login** on it runs in the background instead), `tabellar open` opens the window again, and `tabellar status` shows what it is connected to and what the engine is doing. `tabellar setup` chooses the models in the terminal instead, and `tabellar setup microsoft` saves the Outlook app's client ID.
 
 To update, click **Update** in Settings, under General, when it says a newer version is out, or run `tabellar update`: either downloads the latest release from GitHub, checks it, puts it in place and restarts Tabellar. Installed with npm into a folder you cannot write, use `npm install -g tabellar@latest`, then `tabellar restart`. `tabellar restart` stops the running Tabellar and starts it again on the code installed now, in the background when Start at login is on.
+
+To remove Tabellar, use **Remove** in Settings, under General, or `tabellar uninstall`: it stops, and the app, its login item, the command and `~/.tabellar-runtime` go. Your mail copy and settings stay in `~/.tabellar` unless you also choose to delete them (`tabellar uninstall --data`), which also deletes Tabellar's Keychain items and signs out of each mailbox.
 
 To keep Tabellar running without a terminal, run `tabellar autostart on` (or turn on **Start at login** in Settings, under General). It then starts at login, restarts if it crashes, and logs to `~/.tabellar/server.log`. `tabellar autostart off` stops it.
 
