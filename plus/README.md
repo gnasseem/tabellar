@@ -49,6 +49,10 @@ Backups are the Droplet's (weekly, each kept 4 weeks). Microsoft's app needs `PU
 
 `docker compose exec plus node plus/server.ts admin` prints its link, `PUBLIC_URL/admin#<secret>`; open it once and the browser keeps the secret. The same is in Tabellar's Settings, Plan, on a Mac whose Keychain holds the secret as `plus-admin`. There: a link for each friend (who it is for, the plan, the AI a month or no limit), everyone given one, and End. A Tabellar+ link opens `PUBLIC_URL/g/<code>`, which shows the one install line with the code in it (`TABELLAR_PLUS=<code>`, so Tabellar starts with the AI on); a Tabellar++ link is the new server's own, where the friend makes a passkey. The secret is made from `MASTER`.
 
+## The waiting list
+
+While payments are off, the front page has **Ask to join**: an email address and a plan. The browser keeps a page (`/wait`) that says where the request stands and, once you press **Let in** under Asked to join in the dashboard, opens the new Tabellar++ server (where they make a passkey) or Tabellar+'s install line with a code in it. Nothing is sent to the address: write to them yourself if you want to. Five requests a day from one address, 500 waiting at most. With payments on, the list is gone and the plans are paid for instead.
+
 ## Commands
 
 In `plus/`, `docker compose exec plus node plus/server.ts` and:

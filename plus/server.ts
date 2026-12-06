@@ -18,7 +18,7 @@
 import { createServer, request, type IncomingMessage } from "node:http";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { adminPage, checkoutPage, giftPage, page, startPage } from "./pages.ts";
+import { adminPage, checkoutPage, giftPage, page, startPage, waitPage } from "./pages.ts";
 
 const env = (k: string, fallback = "") => process.env[k] || fallback;
 const DAY = 86_400_000;
@@ -46,6 +46,9 @@ CREATE TABLE IF NOT EXISTS people (
 );
 CREATE TABLE IF NOT EXISTS gifts (
   code_hash TEXT PRIMARY KEY, plan TEXT NOT NULL, uses_left INTEGER NOT NULL, limit_usd REAL, months INTEGER, created_at TEXT NOT NULL, name TEXT, code TEXT
+);
+CREATE TABLE IF NOT EXISTS waiting (
+  id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, plan TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, admitted_at TEXT, person_id TEXT, code TEXT
 )`);
 // Who a code was made for, and a gift's code itself, so its link can be copied again.
 for (const column of ["people ADD COLUMN name TEXT", "gifts ADD COLUMN name TEXT", "gifts ADD COLUMN code TEXT"]) {
@@ -131,6 +134,59 @@ async function redeem(code: string, only?: Plan): Promise<{ person: Person; code
     db.prepare("UPDATE gifts SET uses_left = uses_left + 1 WHERE code_hash = ?").run(g.code_hash);
     throw e;
   }
+}
+
+// ── The waiting list ────────────────────────────────────────────────────────
+
+// While payments are off, anyone can ask to join with an email address; the
+// dashboard lets them in with one tap. Their browser keeps a token that opens
+// the page saying where they stand, and, once they are in, their Tabellar++
+// server (where they make a passkey) or Tabellar+'s install line. Nothing is
+// sent to the address: it is how the dashboard tells who asked.
+type Waiting = { id: string; email: string; plan: Plan; token_hash: string; created_at: string; admitted_at: string | null; person_id: string | null; code: string | null };
+const MOST_WAITING = 500;
+const EMAIL = /^[^\s@<>()",;]{1,64}@[a-z0-9.-]{1,190}\.[a-z]{2,24}$/i;
+const joins = new Map<string, number[]>();
+
+function join(email: string, plan: string, from: string, now = Date.now()): string {
+  if (env("PADDLE_CLIENT_TOKEN")) throw refused(400, "Choose a plan above instead.");
+  const address = email.trim().toLowerCase();
+  if (!EMAIL.test(address)) throw refused(400, "That does not look like an email address.");
+  if (plan !== "plus" && plan !== "plusplus") throw refused(400, "The plan is plus or plusplus.");
+  // Five a day from one address, so the list is not filled by one script.
+  const recent = (joins.get(from) ?? []).filter((t) => t > now - DAY);
+  if (recent.length >= 5) throw refused(429, "Too many from here today. Try again tomorrow.");
+  if ((db.prepare("SELECT count(*) AS n FROM waiting WHERE admitted_at IS NULL").get() as { n: number }).n >= MOST_WAITING) throw refused(429, "The list is full for now. Try again in a few weeks.");
+  if (db.prepare("SELECT 1 FROM waiting WHERE email = ?").get(address)) throw refused(409, "This address is on the list already. The page you were shown then says where it stands.");
+  joins.set(from, [...recent, now]);
+  const token = randomBytes(32).toString("base64url");
+  db.prepare("INSERT INTO waiting (id, email, plan, token_hash, created_at) VALUES (?, ?, ?, ?, ?)").run(randomBytes(5).toString("hex"), address, plan, hash(token), new Date(now).toISOString());
+  return token;
+}
+
+// Lets one person in, on the plan they asked for and the usual limit.
+async function admit(id: string, dollars?: string): Promise<void> {
+  const w = db.prepare("SELECT * FROM waiting WHERE id = ?").get(id) as Waiting | undefined;
+  if (!w) throw refused(404, "No such person on the list.");
+  if (w.admitted_at) return;
+  if (w.plan === "plusplus") {
+    const { person } = await invite("plusplus", dollars, undefined, w.email);
+    db.prepare("UPDATE waiting SET admitted_at = ?, person_id = ? WHERE id = ?").run(new Date().toISOString(), person.id, id);
+  } else {
+    const [code] = gift("plus", "1", dollars, undefined, w.email);
+    db.prepare("UPDATE waiting SET admitted_at = ?, code = ? WHERE id = ?").run(new Date().toISOString(), code, id);
+  }
+}
+
+// Where one person on the list stands, for the page their token opens.
+function standing(token: string): { state: "waiting"; ahead: number } | { state: "making" } | { state: "in"; plan: Plan; link: string } | { state: "gone" } {
+  const w = token.length >= 32 ? (db.prepare("SELECT * FROM waiting WHERE token_hash = ?").get(hash(token)) as Waiting | undefined) : undefined;
+  if (!w) return { state: "gone" };
+  if (!w.admitted_at) return { state: "waiting", ahead: (db.prepare("SELECT count(*) AS n FROM waiting WHERE admitted_at IS NULL AND created_at < ?").get(w.created_at) as { n: number }).n };
+  if (w.code) return { state: "in", plan: "plus", link: giftLink(w.code) };
+  const p = w.person_id ? one("id = ?", w.person_id) : undefined;
+  if (!p || p.status !== "active") return { state: "gone" };
+  return p.machine ? { state: "in", plan: "plusplus", link: serverLink(p) } : { state: "making" };
 }
 
 // Swapped by `check`.
@@ -468,6 +524,7 @@ function overview() {
       link: p.app && p.status === "active" ? serverLink(p) : null, using: !!p.key_hash || !!p.machine, error: p.error, created_at: p.created_at,
     })),
     codes: unused.map((g) => ({ id: g.code_hash.slice(0, 10), name: g.name, plan: g.plan, limit: g.limit_usd, months: g.months, created_at: g.created_at, link: g.code ? giftLink(g.code) : null })),
+    waiting: (db.prepare("SELECT * FROM waiting WHERE admitted_at IS NULL ORDER BY created_at").all() as Waiting[]).map((w) => ({ id: w.id, email: w.email, plan: w.plan, created_at: w.created_at })),
   };
 }
 
@@ -484,6 +541,8 @@ async function adminCall(what: string, b: Record<string, unknown>): Promise<unkn
     }
     return { link: giftLink(gift(String(b.plan ?? ""), "1", text(b.dollars), text(b.months), name)[0]) };
   }
+  if (what === "admit") return void (await admit(String(b.id ?? ""), text(b.dollars)));
+  if (what === "drop") return void db.prepare("DELETE FROM waiting WHERE id = ? AND admitted_at IS NULL").run(String(b.id ?? ""));
   if (what === "end") {
     const id = String(b.id ?? "");
     const p = one("id = ?", id);
@@ -545,6 +604,18 @@ const server = createServer(async (req, res) => {
         return json(token ? 200 : 202, token ? { token } : { waiting: true });
       }
     }
+    if (req.method === "POST" && url.pathname === "/api/join") {
+      const b = JSON.parse((await bodyOf(req, 4096)).toString("utf8") || "{}");
+      const from = String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() || req.socket.remoteAddress || "";
+      return json(200, { token: join(String(b.email ?? ""), String(b.plan ?? ""), from) });
+    }
+    if (req.method === "POST" && url.pathname === "/api/waiting") {
+      return json(200, standing(String(JSON.parse((await bodyOf(req, 4096)).toString("utf8") || "{}").token ?? "")));
+    }
+    if (url.pathname === "/wait") {
+      const nonce = randomBytes(16).toString("base64");
+      return send(200, waitPage(nonce), undefined, { "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'` });
+    }
     if (req.method === "POST" && url.pathname === "/api/redeem") {
       const r = await redeem(String(JSON.parse((await bodyOf(req, 4096)).toString("utf8") || "{}").code ?? ""));
       if (!r) return json(404, { error: "That code is not right. Check it and try again." });
@@ -604,7 +675,7 @@ const server = createServer(async (req, res) => {
     }
     return send(404, page("Not found", "<h1>Not found</h1>"));
   } catch (e) {
-    const status = [400, 401, 402, 404, 413].includes((e as { status?: number }).status ?? 0) ? (e as { status: number }).status : 500;
+    const status = [400, 401, 402, 404, 409, 413, 429].includes((e as { status?: number }).status ?? 0) ? (e as { status: number }).status : 500;
     const shown = (e as { shown?: boolean }).shown || status === 402;
     // A relayed path holds a bot's token: never written down.
     console.error(`[plus] ${req.method} ${url.pathname.replace(/^\/tg\/.*/, "/tg/...")}:`, (e as Error).message);
@@ -639,7 +710,7 @@ if (command === "invite") {
 } else if (command === "update") {
   await updateServers(argument ?? env("IMAGE"));
 } else if (command === "check") {
-  await (await import("./check.ts")).check({ relayWire, adminSecret, add, byCode, gift, invite, derive, end, expected, hash, hostOf, makeServer, modelKey, one, paid, resume, server, signed, sweep, updateServers, wire });
+  await (await import("./check.ts")).check({ relayWire, adminSecret, add, byCode, gift, invite, join, derive, end, expected, hash, hostOf, makeServer, modelKey, one, paid, resume, server, signed, sweep, updateServers, wire });
 } else {
   if (env("MASTER").length < 32) throw new Error("MASTER has to be set, at least 32 characters.");
   server.listen(Number(env("PORT", "8080")), () => console.log("Tabellar+ is running."));

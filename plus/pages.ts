@@ -1,5 +1,6 @@
-// The pages of the Tabellar+ service: what it is and paying, after paying, a
-// code given to a friend, the dashboard, and the plain one. Colours are the app's.
+// The pages of the Tabellar+ service: what it is and paying (or asking to
+// join), after paying, where a request to join stands, a code given to a
+// friend, the dashboard, and the plain one. Colours are the app's.
 
 const STYLE = `:root{--bg:#fff;--ink:#23211f;--ink2:#57534f;--line:#e6e3df;--wax:#a33a24}
 @media(prefers-color-scheme:dark){:root{--bg:#1d1b1a;--ink:#efece8;--ink2:#b9b4ae;--line:#3a3735;--wax:#e58a72}}
@@ -25,11 +26,19 @@ export function checkoutPage(o: { full: boolean; token: string; sandbox: boolean
     (!selling ? (closed ? `<p class="small">Full for now.</p>` : "") : price && !closed ? `<button data-price="${price}" data-plan="${id}">Choose ${plan}</button>` : `<button disabled>${closed ? "Full for now" : "Soon"}</button>`);
   return page(
     "Tabellar+",
-    `<h1>Tabellar+ and Tabellar++</h1><p>Tabellar is free, and all of it stays free. These are for what needs someone else's computer.${selling ? "" : " For now they are by invitation: a code from us gives you either one."}</p>
+    `<h1>Tabellar+ and Tabellar++</h1><p>Tabellar is free, and all of it stays free. These are for what needs someone else's computer.${selling ? "" : " For now they are by invitation: ask to join below, or use a code from us."}</p>
 <div class="plans">
 <div class="plan"><h2>Tabellar+</h2><p>Tabellar on your own computer, with the AI included. No API key. Your mail goes from your computer to the model, at companies that keep none of it, and not through us.</p>${buy("Tabellar+", "plus", o.plus, false)}</div>
 <div class="plan"><h2>Tabellar++</h2><p>Everything in Tabellar+, on a server of your own that works with your computer off, opened from any browser with a passkey. For Outlook, iCloud, Fastmail, Yahoo, and Gmail with an app password.</p>${buy("Tabellar++", "plusplus", o.plusplus, o.full)}</div>
 </div>
+${
+  selling
+    ? ""
+    : `<div class="plan" id="join-box"><h2>Ask to join</h2><p>Leave your email address and pick a plan. You are let in by hand, usually within a few days; this browser keeps the page that says when, and opens your Tabellar from there. Tabellar++ is made for you then, and you sign in to it with a passkey: Face ID, Touch ID, Windows Hello or your phone.</p>
+<form id="join"><input id="email" type="email" placeholder="you@example.com" autocomplete="email" spellcheck="false" aria-label="Your email address" required style="text-transform:none">
+<select id="want" aria-label="Plan"><option value="plusplus">Tabellar++</option><option value="plus">Tabellar+</option></select><button>Ask to join</button></form>
+<p id="joined" class="small" role="status"></p></div>`
+}
 <div class="plan"><h2>Have a code?</h2><p>${selling ? "A code from a friend gives you either plan for free." : "Enter it here and your plan starts."}</p>
 <form id="redeem"><input id="gift" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" aria-label="Your code"><button>Use it</button></form></div>
 <script>
@@ -38,6 +47,20 @@ gift.value = decodeURIComponent(location.hash.slice(1));
 form.onsubmit = (e) => {
   e.preventDefault();
   if (gift.value.trim()) location.href = "/g/" + encodeURIComponent(gift.value.trim());
+};
+const join = document.getElementById("join"), joined = document.getElementById("joined");
+let waiting = ""; try { waiting = localStorage.getItem("tabellar-wait") || ""; } catch {}
+if (join && waiting) joined.replaceChildren("You asked already. ", Object.assign(document.createElement("a"), { href: "/wait#" + waiting, textContent: "See where it stands" }));
+if (join) join.onsubmit = async (e) => {
+  e.preventDefault();
+  const b = join.querySelector("button");
+  b.disabled = true;
+  const r = await fetch("/api/join", { method: "POST", body: JSON.stringify({ email: document.getElementById("email").value, plan: document.getElementById("want").value }) }).catch(() => null);
+  const d = r ? await r.json().catch(() => ({})) : {};
+  b.disabled = false;
+  if (!r || !r.ok || !d.token) return void (joined.textContent = d.error || "That did not work. Try again in a minute.");
+  try { localStorage.setItem("tabellar-wait", d.token); } catch {}
+  location.href = "/wait#" + d.token;
 };
 </script>
 <p class="small">Tabellar++ keeps your mail on a server we look after, backed up weekly, each backup kept 4 weeks; your sign-ins there are encrypted. We do not read your mail, but nothing technical would stop whoever looks after that server. When you leave, the server stays 30 days so you can move out, then it is deleted, and its backups within 4 weeks.</p>
@@ -139,6 +162,43 @@ look(0);
   );
 }
 
+// Where someone who asked to join stands. The token is in the fragment, so it
+// is in no log, and kept in this browser.
+export function waitPage(nonce: string): string {
+  return page(
+    "Tabellar+",
+    `<h1 id="title">One moment</h1><div id="body"></div>
+<script nonce="${nonce}">
+let token = location.hash.slice(1);
+try { if (token) localStorage.setItem("tabellar-wait", token); else token = localStorage.getItem("tabellar-wait") || ""; } catch {}
+const title = document.getElementById("title"), body = document.getElementById("body");
+const add = (tag, text, more) => body.appendChild(Object.assign(document.createElement(tag), { textContent: text }, more));
+const show = (t) => { title.textContent = t; body.replaceChildren(); };
+const look = async () => {
+  const r = await fetch("/api/waiting", { method: "POST", body: JSON.stringify({ token }) }).catch(() => null);
+  const s = r && r.ok ? await r.json().catch(() => null) : null;
+  if (!s) return setTimeout(look, 15000);
+  if (s.state === "gone") {
+    show("Not on the list");
+    return add("p", "This page belongs to no request, or it was taken off the list. Ask again from the front page.").appendChild(Object.assign(document.createElement("a"), { href: "/", textContent: " Front page" }));
+  }
+  if (s.state === "waiting") {
+    show("You are on the list");
+    add("p", s.ahead ? (s.ahead === 1 ? "One person asked before you." : s.ahead + " people asked before you.") : "You are next.");
+    add("p", "Keep this page: it opens your Tabellar once you are let in. On a phone, add it to your Home Screen; it checks by itself while open.");
+    return setTimeout(look, 30000);
+  }
+  if (s.state === "making") { show("Making your Tabellar"); add("p", "This takes a minute or two."); return setTimeout(look, 5000); }
+  if (s.plan === "plus") return void location.replace(s.link);
+  show("You are in");
+  add("p", "Open it and make a passkey. Keep its address: it is yours, and this page stops working once your passkey is made.");
+  add("p", "").appendChild(Object.assign(document.createElement("a"), { className: "go", href: s.link, textContent: "Open my Tabellar" }));
+};
+token ? look() : (show("Not on the list"), add("p", "Ask to join from the front page."));
+</script>`,
+  );
+}
+
 // The dashboard: a link for each friend, and everyone given one. The secret
 // comes in the link's fragment once and is kept in this browser.
 export function adminPage(nonce: string): string {
@@ -151,6 +211,7 @@ export function adminPage(nonce: string): string {
 <label>AI a month<select id="dollars"><option value="1">Up to $1</option><option value="2">Up to $2</option><option value="5">Up to $5</option><option value="none">No limit</option></select></label>
 <button>Make link</button></form>
 <div id="made"></div>
+<div id="list" hidden><h2 style="margin-top:2rem">Asked to join</h2><table id="waiting"></table></div>
 <h2 style="margin-top:2rem">Given</h2><table id="people"></table>
 </div>
 <script nonce="${nonce}">
@@ -186,6 +247,19 @@ async function load() {
   for (const g of d.codes) row([g.name || "Someone", PLAN[g.plan], limit(g.limit), "not opened yet"], g.link, g.id);
   for (const p of d.people) row([p.name || "Someone", PLAN[p.plan], limit(p.limit), p.status !== "active" ? "ended" : p.using ? "using it" : "not opened yet"], p.link, p.status === "active" ? p.id : null);
   if (!d.codes.length && !d.people.length) row(["Nobody yet."]);
+  $("list").hidden = !d.waiting.length;
+  $("waiting").replaceChildren();
+  for (const w of d.waiting) {
+    const tr = $("waiting").appendChild(el("tr"));
+    for (const c of [w.email, PLAN[w.plan], new Date(w.created_at).toLocaleDateString()]) tr.appendChild(el("td", c));
+    const td = tr.appendChild(el("td"));
+    const act = (label, what) => td.appendChild(el("button", label, { className: "small", onclick: async (ev) => {
+      ev.target.disabled = true;
+      try { await call(what, { id: w.id }); load(); } catch (e) { $("note").textContent = e.message; ev.target.disabled = false; }
+    } }));
+    act("Let in", "admit");
+    act("Remove", "drop");
+  }
 }
 $("make").onsubmit = async (e) => {
   e.preventDefault();
