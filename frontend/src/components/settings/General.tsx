@@ -1,5 +1,6 @@
 // Settings, General: the level and pause, Autopilot's limits while it is on,
-// starting at login, staying awake, and the first-run steps.
+// starting at login, staying awake, the version and its update, and the
+// first-run steps.
 import { useEffect, useState } from "react";
 import { api } from "@/lib/outcomes";
 import { host } from "@/lib/host";
@@ -10,6 +11,53 @@ import { Group, Row, Switch, useProfile } from "./parts";
 async function signOut(all: boolean) {
   await fetch("/auth/sign-out", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${window.__TABELLAR_TOKEN__ ?? ""}` }, body: JSON.stringify({ all }) });
   window.location.replace("/");
+}
+
+type Version = { version: string; latest: string | null; cannot: string | null };
+
+const newer = (a: string, b: string) => {
+  const x = a.split(".").map(Number);
+  const y = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+};
+
+// The version here and, when a newer one is out, its Update. Updating restarts
+// Tabellar; the window reloads once the new version answers.
+function VersionRow() {
+  const { addToast } = useApp();
+  const [v, setV] = useState<Version | null>(null);
+  const [updating, setUpdating] = useState(false);
+  useEffect(() => {
+    api("/update").then(setV).catch(() => setV(null));
+  }, []);
+  if (!v) return null;
+  const out = v.latest && newer(v.latest, v.version) ? v.latest : null;
+  const update = async () => {
+    setUpdating(true);
+    try {
+      const r = await api("/update", {});
+      if (!r.restarting) return setV({ ...v, latest: r.version });
+      for (let i = 0; i < 150; i++) {
+        await new Promise((done) => setTimeout(done, 1000));
+        const now = await api("/update").catch(() => null);
+        if (now?.version === r.version) return window.location.reload();
+      }
+      throw new Error("Tabellar did not come back after the update. Start it again.");
+    } catch (e) {
+      addToast("error", (e as Error).message);
+      setUpdating(false);
+    }
+  };
+  return (
+    <Row name={`Version ${v.version}`} text={out ? (v.cannot ? `${out} is out. ${v.cannot}` : `${out} is out.`) : undefined}>
+      {out && !v.cannot && (
+        <button className="btn" disabled={updating} onClick={update}>
+          {updating ? "Updating" : "Update"}
+        </button>
+      )}
+    </Row>
+  );
 }
 
 export default function General() {
@@ -98,6 +146,7 @@ export default function General() {
             </span>
           </Row>
         )}
+        <VersionRow />
         <Row name="First-run steps">
           <button
             className="btn"

@@ -16,6 +16,7 @@ import { modelConfigured } from "./llm.ts";
 import { CHANNELS } from "./notify.ts";
 import { codeOf, linkOf } from "./codes.ts";
 import { secrets, sibling } from "./config.ts";
+import { newer, releaseOf } from "./update.ts";
 
 CHANNELS.length = 0;
 
@@ -142,6 +143,15 @@ ok("only discarding a draft reaches a mailbox's drafts, and only with an id kept
 });
 
 // ── One-time codes and links ────────────────────────────────────────────────
+console.log("Updates");
+ok("a release's SHA256SUMS names its version and the tarball's checksum, and only a higher version is newer", () => {
+  const sha = "a".repeat(64);
+  assert.deepEqual(releaseOf(`${"b".repeat(64)}  tabellar-0.6.0.zip\n${sha}  tabellar-0.6.0.tar.gz\n`), { sha256: sha, file: "tabellar-0.6.0.tar.gz", version: "0.6.0" });
+  assert.equal(releaseOf(`${sha}  tabellar-0.6.0.tar.gz.evil\n`), null);
+  assert.equal(releaseOf("not found"), null);
+  assert.ok(newer("0.10.0", "0.9.9") && newer("1.0.0", "0.99.0") && !newer("0.5.0", "0.5.0") && !newer("0.4.9", "0.5.0"));
+});
+
 console.log("One-time codes and links");
 ok("a one-time code is found where the email gives it, in any of its usual shapes", () => {
   assert.equal(codeOf("123456 is your Instagram code", ""), "123456");

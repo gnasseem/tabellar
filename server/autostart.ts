@@ -44,6 +44,22 @@ export function autostartHere(): boolean {
   return HOME === (set ?? DEFAULT_HOME) || xml(HOME) === set;
 }
 
+// A login item made by an install at another path (the installer once put
+// Tabellar under npm's folder) is pointed at this one, its settings kept.
+export function repointAutostart(): void {
+  if (!autostartInstalled()) return;
+  const file = MAC ? PLIST : UNIT;
+  const text = readFileSync(file, "utf8");
+  const old = MAC ? text.match(/<array>\s*<string>.*?<\/string>\s*<string>(.*?)<\/string>/)?.[1] : text.match(/^ExecStart="(?:[^"\\]|\\.)*" "((?:[^"\\]|\\.)*)"/m)?.[1];
+  const now = MAC ? xml(CLI) : CLI.replace(/[\\"]/g, "\\$&").replace(/%/g, "%%").replace(/\$/g, "$$$$");
+  if (!old || old === now) return;
+  writeFileSync(file, text.replace(old, () => now));
+  if (MAC) {
+    spawnSync("launchctl", ["bootout", `${DOMAIN}/${LABEL}`], { stdio: "ignore" });
+    spawnSync("launchctl", ["bootstrap", DOMAIN, PLIST], { stdio: "ignore" });
+  } else spawnSync("systemctl", ["--user", "daemon-reload"], { stdio: "ignore" });
+}
+
 // The launch agent's property list.
 export function autostartPlist(): string {
   const env: Record<string, string> = {

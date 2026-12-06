@@ -23,6 +23,7 @@
 //   GET  /attachment            Fetch a Gmail attachment
 //   POST /agent/step|answer|execute|cancel   The agent (started from /chat)
 //   GET  /engine/status, POST /engine/autostart, POST /mail/state
+//   GET|POST /update            The version here and the latest release; install it and restart
 //   POST /snooze, POST /snooze/back          Hide an email until a time or an answer
 //   GET  /files/search          Attachments in the mailboxes beyond the mail kept here
 //   POST /calendar/prep         The last thread with a meeting's people and what is open
@@ -67,6 +68,7 @@ import { mcpCall } from "./mcpCalls.ts";
 import { canCopy, copy } from "./codes.ts";
 import { runAgentStepParallel, answerPendingQuestion } from "./agentLoop.ts";
 import { executeAgentPlan } from "./agentExecute.ts";
+import * as updates from "./update.ts";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -103,6 +105,20 @@ export async function handleApi(req: Request, path: string): Promise<Response> {
       return json({ status: modelConfigured() ? "ok" : "no-model" }, 200);
     }
 
+    // The version here, the latest release, and why this copy cannot update
+    // itself if it cannot. POST installs the latest and restarts Tabellar.
+    if (path === "/update" && req.method === "GET") {
+      const why = updates.cannotUpdate();
+      const release = await updates.latest().catch(() => null);
+      return json({ version: updates.VERSION, latest: release?.version ?? null, cannot: why });
+    }
+    if (path === "/update" && req.method === "POST") {
+      const release = await updates.latest(true);
+      if (!release || !updates.newer(release.version, updates.VERSION)) return json({ version: updates.VERSION });
+      await updates.install(release);
+      setTimeout(updates.restartLater, 200);
+      return json({ version: release.version, restarting: true });
+    }
     const userId = await getUserId(req);
 
     // ── POST /clipboard: a code onto this Mac's clipboard, for a window whose

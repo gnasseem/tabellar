@@ -1,6 +1,6 @@
 {
   "name": "tabellar",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "A personal email agent that runs on your Mac",
   "keywords": [
     "email",
@@ -46,6 +46,7 @@
     "dev": "npm run dev --workspace tabellar-frontend",
     "typecheck": "tsc -p server && tsc -p plus && npm run typecheck --workspace tabellar-frontend",
     "prepack": "npm run build && npm run build:server",
+    "release": "v=$(node -p \"require('./package.json').version\") && rm -rf release && mkdir release && npm pack --pack-destination release && cd release && mv tabellar-$v.tgz tabellar-$v.tar.gz && tar -xzf tabellar-$v.tar.gz && zip -qr tabellar-$v.zip package && rm -rf package && shasum -a 256 tabellar-$v.tar.gz tabellar-$v.zip > SHA256SUMS && gh release create v$v tabellar-$v.tar.gz tabellar-$v.zip SHA256SUMS --title $v --generate-notes",
     "prepublishOnly": "node -e \"import('./server/config.ts').then((c) => { if (!c.BUILT_IN_GOOGLE.clientId) { console.error('Fill in BUILT_IN_GOOGLE in server/config.ts before publishing.'); process.exit(1); } })\""
   },
   "devDependencies": {

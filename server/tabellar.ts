@@ -19,6 +19,7 @@
 //                     from it elsewhere. `move back` if that place is gone
 //   tabellar mcp      What Tabellar knows and may do, for Claude and other AI
 //                     programs that start it themselves (it never sends)
+//   tabellar update   The latest release from GitHub, then a restart
 //   tabellar check    Safety checks, with planted-instruction emails
 
 import { createInterface } from "node:readline/promises";
@@ -27,7 +28,7 @@ import { accessSync, constants, existsSync, readFileSync, writeFileSync, mkdtemp
 import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { loadConfig, saveConfig, modelKeyName, accessToken, googleClient, sibling, BUILT_IN_GOOGLE, BUILT_IN_MICROSOFT, HOME, KEYCHAIN, MAC, type Config, type ModelConfig, type Slot, secrets } from "./config.ts";
-import { autostartHere, autostartInstalled, installAutostart, removeAutostart, runningInBackground, startInBackground } from "./autostart.ts";
+import { autostartHere, autostartInstalled, installAutostart, removeAutostart, repointAutostart, runningInBackground, startInBackground } from "./autostart.ts";
 import { publicUrl } from "./access.ts";
 import { lock, unlock } from "./place.ts";
 import {
@@ -434,6 +435,7 @@ async function restart() {
     if (!(await down())) throw new Error("Tabellar did not stop. Its log may say why.");
     console.log("Stopped.");
   }
+  if (autostartHere()) repointAutostart();
   if (autostartHere() && startInBackground()) {
     for (let i = 0; i < 100 && !(await running()); i++) await new Promise((r) => setTimeout(r, 200));
     if (!(await running())) throw new Error(`Tabellar did not start again. Its log: ${MAC ? join(HOME, "server.log") : "journalctl --user -u tabellar"}`);
@@ -441,7 +443,33 @@ async function restart() {
     if (MAC && !args.includes("--no-open")) await openWindow();
     return;
   }
-  await start(!MAC);
+  await start(!MAC || args.includes("--serve"));
+}
+
+// The latest release in place of this one. A running Tabellar does it itself
+// and restarts as it was started; this waits until the new version answers.
+async function update() {
+  const { VERSION, latest, install, newer, cannotUpdate } = await import("./update.ts");
+  const why = cannotUpdate();
+  if (why) throw new Error(why);
+  if (await running()) {
+    const headers = { Authorization: `Bearer ${accessToken()}`, "Content-Type": "application/json" };
+    const ask = async (method: string) => (await (await fetch(`${baseUrl()}/api/update`, { method, headers, body: method === "POST" ? "{}" : undefined })).json()) as { version: string; restarting?: boolean; error?: string };
+    console.log("Updating...");
+    const r = await ask("POST");
+    if (r.error) throw new Error(r.error);
+    if (!r.restarting) return console.log(`Tabellar ${r.version} is the latest.`);
+    for (let i = 0; i < 150; i++) {
+      await new Promise((done) => setTimeout(done, 1000));
+      if ((await ask("GET").catch(() => null))?.version === r.version) return console.log(`Tabellar ${r.version} is running.`);
+    }
+    throw new Error(`Tabellar ${r.version} is installed but did not start. Its log: ${join(HOME, "server.log")}`);
+  }
+  const release = await latest();
+  if (!release || !newer(release.version, VERSION)) return console.log(`Tabellar ${VERSION} is the latest.`);
+  console.log(`Downloading Tabellar ${release.version}...`);
+  await install(release);
+  console.log(`Tabellar ${release.version} is installed.`);
 }
 
 // Runs check.ts against a throwaway data folder, carrying over only the model
@@ -472,9 +500,10 @@ try {
   } else if (command === "status") await status();
   else if (command === "autostart") await autostart();
   else if (command === "mcp") await (await import("./mcp.ts")).serveMcp();
+  else if (command === "update") await update();
   else if (command === "check") check();
   else {
-    console.log("Usage: tabellar <setup|start|restart|serve|open|status|autostart|move|mcp|check>, or tabellar setup plus <code>");
+    console.log("Usage: tabellar <setup|start|restart|update|serve|open|status|autostart|move|mcp|check>, or tabellar setup plus <code>");
     process.exitCode = command === "help" ? 0 : 1;
   }
 } catch (e) {
