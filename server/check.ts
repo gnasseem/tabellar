@@ -1865,6 +1865,37 @@ ok("policy: an automation sends only at Autopilot, on its own, to one address it
   assert.equal(send({ handOn: { to: ["dana@acme.example"], cc: ["eve@evil.example"], typed: ["dana@acme.example"] } }), "refuse");
 });
 
+// Gmail's exported filters and Outlook's rules, as the sentences they become.
+{
+  const { gmailFilters, outlookRules, sentenceOf } = await import("./imports.ts");
+  const xml = `<?xml version='1.0' encoding='UTF-8'?><feed xmlns='http://www.w3.org/2005/Atom' xmlns:apps='http://schemas.google.com/apps/2006'>
+<entry><category term='filter'></category><title>Mail Filter</title>
+<apps:property name='from' value='billing@acme.example OR invoices@acme.example'/>
+<apps:property name='subject' value='&quot;Invoice&quot;'/>
+<apps:property name='label' value='Finance'/>
+<apps:property name='shouldArchive' value='true'/>
+<apps:property name='shouldStar' value='true'/>
+</entry>
+<entry><apps:property name='hasTheWord' value='unsubscribe'/><apps:property name='shouldTrash' value='true'/></entry>
+</feed>`;
+  const g = gmailFilters(xml);
+  const o = outlookRules([
+    { isEnabled: true, conditions: { fromAddresses: [{ emailAddress: { address: "boss@work.example" } }] }, actions: { markImportance: "high", forwardTo: [{ emailAddress: { address: "me@home.example" } }] } },
+    { isEnabled: true, conditions: { subjectContains: ["newsletter"] }, actions: { moveToFolder: "AAMk", markAsRead: true }, folders: { move: "Reading" } },
+    { isEnabled: false, conditions: { subjectContains: ["x"] }, actions: { delete: true } },
+  ]);
+  ok("a Gmail filter and an Outlook rule become the sentence a person would say, and what they do that no automation does is said", () => {
+    assert.equal(g.length, 2);
+    assert.equal(sentenceOf(g[0]), 'When mail from billing@acme.example or invoices@acme.example with "Invoice" in the subject arrives, label it "Finance" and archive it.');
+    assert.deepEqual(g[0].left, ["starring"]);
+    assert.equal(sentenceOf(g[1]), null);
+    assert.deepEqual(g[1].left, ["deleting"]);
+    assert.equal(o.length, 2);
+    assert.equal(sentenceOf(o[0]), "When mail from boss@work.example arrives, put it first in the Brief and forward it to me@home.example.");
+    assert.equal(sentenceOf(o[1]), 'When mail with "newsletter" in the subject arrives, label it "Reading", archive it and mark it read.');
+  });
+}
+
 let autoN = 0;
 async function autoMail(from: string, subject: string, body: string, more: Record<string, unknown> = {}, plan = true) {
   autoN++;
@@ -1896,6 +1927,23 @@ const invoiceSentence = "When an invoice arrives, label it Finance and add a tod
 const invoiceSpec = { rule: false, trigger: { on: "mail" }, conditions: { question: "Is this an invoice?" }, actions: [{ do: "label", label: "Finance" }, { do: "todo", text: "pay the invoice", days: 7 }] };
 const invoiceAuto = await make(invoiceSentence, invoiceSpec, false);
 const compiled = await autoRow(invoiceAuto);
+{
+  const { importFilters, gmailFilters } = await import("./imports.ts");
+  readAs = { rule: false, trigger: { on: "mail" }, conditions: { from: ["news@paper.example"] }, actions: [{ do: "archive" }, { do: "read" }] };
+  const done = await importFilters(autoUser, gmailFilters(`<feed><entry><apps:property name='from' value='news@paper.example'/><apps:property name='shouldArchive' value='true'/><apps:property name='shouldMarkAsRead' value='true'/><apps:property name='shouldStar' value='true'/></entry><entry><apps:property name='shouldTrash' value='true'/></entry></feed>`));
+  const made = done[0].id ? await autoRow(done[0].id) : null;
+  ok("an imported filter is read like a typed sentence and lands off; one with nothing to do is reported, not made", () => {
+    assert.equal(done.length, 2);
+    assert.equal(done[0].sentence, "When mail from news@paper.example arrives, archive it and mark it read.");
+    assert.ok(made, done[0].error);
+    assert.equal(made!.enabled, false);
+    assert.deepEqual(done[0].left, ["starring"]);
+    assert.equal(done[1].sentence, null);
+    assert.deepEqual(done[1].left, ["deleting"]);
+  });
+  if (made) await auto.remove(autoUser, made.id);
+}
+
 const shownAs = (await auto.listAutomations(autoUser)).find((a) => a.id === invoiceAuto)!;
 ok("a sentence is read back from what will run, in words", () => {
   assert.equal(shownAs.when, 'When mail arrives, if the answer to "Is this an invoice?" is yes');

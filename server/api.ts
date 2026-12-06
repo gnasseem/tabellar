@@ -62,6 +62,7 @@ import { answer, applyPref, feedback, namesOf, profileContext, reopen, setPref, 
 import * as automations from "./automations.ts";
 import * as telegram from "./telegram.ts";
 import * as push from "./push.ts";
+import * as imports from "./imports.ts";
 import * as persona from "./persona.ts";
 import { autostartInstalled, installAutostart, removeAutostart } from "./autostart.ts";
 import { brief, decisions, proofShown } from "./brief.ts";
@@ -285,6 +286,19 @@ export async function handleApi(req: Request, path: string): Promise<Response> {
     }
 
     if (path === "/automations" && req.method === "GET") return json({ automations: await automations.listAutomations(userId) });
+    //   GET  /automations/import                       how far the import is
+    //   POST /automations/import {gmail} | {outlook}   Gmail's exported filters file, or an Outlook account's id
+    if (path === "/automations/import") {
+      if (req.method === "GET") return json({ import: imports.importState() });
+      const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!modelConfigured()) return json({ error: "Choose a model first: each filter is read like a sentence you typed." }, 400);
+      try {
+        const from = typeof b.gmail === "string" ? "gmail" : "outlook";
+        return json({ import: imports.startImport(userId, from, String(from === "gmail" ? b.gmail : (b.outlook ?? ""))) });
+      } catch (e) {
+        return json({ error: (e as Error).message }, (e as { status?: number }).status ?? 500);
+      }
+    }
     if (path.startsWith("/automations/") && req.method === "POST") {
       const b = await req.json().catch(() => ({}));
       const id = typeof b.id === "string" && UUID_RE.test(b.id) ? b.id : undefined;

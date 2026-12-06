@@ -86,6 +86,7 @@ export default function AutomationsView() {
   const setEdited = (v: string) => keep({ edited: v });
   const [cursorId, setCursorId] = useState<string | null>(open);
   const [busy, setBusy] = useState<string | null>(null);
+  const [importing, setImporting] = useState(() => !!importJob && !importJob.over);
   const [email, setEmail] = useState<string | null>(null);
   const [done, setDone] = useState<Done[] | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -348,7 +349,15 @@ export default function AutomationsView() {
 
   return (
     <>
-      <ViewBar title="Automations" search={false} />
+      <ViewBar
+        title="Automations"
+        search={false}
+        right={
+          <button className={`btn btn-sm ${importing ? "bg-sel" : ""}`} onClick={() => setImporting((v) => !v)} aria-expanded={importing}>
+            Import
+          </button>
+        }
+      />
       <div className="min-h-0 flex-1 overflow-y-auto pb-10">
         <div className="page">
           <div className="px-3 pb-2 pt-6">
@@ -357,6 +366,7 @@ export default function AutomationsView() {
               <input ref={input} value={text} onChange={(e) => setText(e.target.value)} placeholder="When something happens, do this from now on" aria-label="New automation" disabled={!!reading} maxLength={400} />
             </form>
           </div>
+          {importing && <ImportPanel onDone={load} onClose={() => setImporting(false)} />}
           {error && editing === null && (
             <p className="pb-1 pl-10 pr-5 pt-1 text-danger" role="alert">
               {error}
@@ -415,5 +425,104 @@ export default function AutomationsView() {
         </div>
       </div>
     </>
+  );
+}
+
+// ── Import ──────────────────────────────────────────────────────────────────
+// Gmail's exported filters or an Outlook mailbox's Inbox rules, each read like
+// a typed sentence (server/imports.ts). They land off, like any other.
+
+type Imported = { sentence: string | null; id?: string; rule?: string; error?: string; left: string[] };
+type ImportJob = { from: "gmail" | "outlook"; total: number; done: Imported[]; over: boolean; error: string | null };
+let importJob: ImportJob | null = null;
+
+function ImportPanel({ onDone, onClose }: { onDone: () => void; onClose: () => void }) {
+  const { accounts } = useApp();
+  const [job, setJob] = useState<ImportJob | null>(importJob);
+  const [said, setSaid] = useState("");
+  const file = useRef<HTMLInputElement>(null);
+  const outlook = accounts.list.filter((a) => a.provider === "microsoft");
+
+  useEffect(() => {
+    let gone = false;
+    let timer = 0;
+    const poll = async () => {
+      const r = (await api("/automations/import").catch(() => null)) as { import: ImportJob | null } | null;
+      if (gone || !r) return;
+      importJob = r.import;
+      setJob(r.import);
+      if (r.import && !r.import.over) timer = window.setTimeout(poll, 1500);
+      else if (r.import) onDone();
+    };
+    poll();
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  }, [job?.over === false ? "running" : "idle"]);
+
+  const start = async (body: Record<string, string>) => {
+    setSaid("");
+    try {
+      const r = (await api("/automations/import", body)) as { import: ImportJob };
+      importJob = r.import;
+      setJob(r.import);
+    } catch (e) {
+      setSaid((e as Error).message);
+    }
+  };
+  const fromFile = async (f: File | undefined) => {
+    if (!f) return;
+    if (f.size > 2_000_000) return setSaid("That file is too large to be Gmail's filters.");
+    start({ gmail: await f.text() });
+  };
+
+  const running = !!job && !job.over;
+  const made = job?.done.filter((d) => d.id).length ?? 0;
+  return (
+    <div className="mx-3 mb-3 rounded-lg border border-line px-4 py-3">
+      <div className="flex items-center gap-3">
+        <span className="min-w-0 flex-1 text-ink">Bring in the filters and rules you already have</span>
+        <button className="iconbtn" onClick={onClose} aria-label="Close import">
+          <Icon name="close" size={15} />
+        </button>
+      </div>
+      <p className="mt-1 text-[13px] text-ink3">Each becomes an automation that is off until you try it and turn it on. Your filters stay where they are.</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <input ref={file} type="file" accept=".xml,application/xml,text/xml" className="hidden" onChange={(e) => (fromFile(e.target.files?.[0]), (e.target.value = ""))} />
+        <button className="btn" disabled={running} onClick={() => file.current?.click()}>
+          Gmail filters file
+        </button>
+        {outlook.map((a) => (
+          <button key={a.id} className="btn" disabled={running} onClick={() => start({ outlook: a.id })}>
+            Outlook rules of {a.address}
+          </button>
+        ))}
+      </div>
+      <p className="mt-2 text-[12.5px] text-ink3">In Gmail: Settings, Filters and Blocked Addresses, select all, Export. Then choose the file here.</p>
+      {said && (
+        <p className="mt-2 text-danger" role="alert">
+          {said}
+        </p>
+      )}
+      {job && (
+        <div className="mt-3 border-t border-line pt-2" aria-live="polite">
+          <p className={job.error ? "text-danger" : "text-ink2"}>
+            {job.error ? job.error : running ? `Reading ${Math.min(job.done.length + 1, job.total || 1)} of ${job.total || "..."}` : `${made === 1 ? "1 automation" : `${made} automations`} made, all off`}
+          </p>
+          {job.done.map((d, i) => (
+            <div key={i} className="py-1 text-[13px]">
+              <span className={d.id ? "text-ink" : "text-ink2"}>{d.sentence ?? "A filter with nothing Tabellar does"}</span>
+              {(d.error || d.rule || d.left.length > 0) && (
+                <span className="block text-ink3">
+                  {d.error ? d.error : d.rule ? "Kept as a rule in About you. " : ""}
+                  {d.left.length > 0 && `Not brought over: ${d.left.join(", ")}.`}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

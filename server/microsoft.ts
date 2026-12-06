@@ -153,6 +153,20 @@ async function graph(a: Box, path: string, init: RequestInit = {}): Promise<any>
 }
 
 // Every page of a list, up to `cap` items.
+// The rules Outlook runs on the Inbox, with the names of the folders they
+// move or copy to, for imports.ts.
+export async function inboxRules(a: Box): Promise<any[]> {
+  const rules = await pages(a, "/me/mailFolders/inbox/messageRules");
+  const names = new Map<string, string>();
+  for (const r of rules) {
+    for (const id of [r.actions?.moveToFolder, r.actions?.copyToFolder]) {
+      if (!id || names.has(id)) continue;
+      names.set(id, String((await graph(a, `/me/mailFolders/${encodeURIComponent(id)}?$select=displayName`).catch(() => null))?.displayName ?? ""));
+    }
+  }
+  return rules.map((r) => ({ ...r, folders: { move: names.get(r.actions?.moveToFolder) ?? null, copy: names.get(r.actions?.copyToFolder) ?? null } }));
+}
+
 async function pages(a: Box, path: string, cap = Infinity): Promise<any[]> {
   const out: any[] = [];
   for (let url: string | undefined = path; url && out.length < cap; ) {
