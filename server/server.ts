@@ -119,10 +119,24 @@ function useLoginCode(code: string): boolean {
 
 // Google and Microsoft send the browser back to /oauth/callback; the state
 // says which one started it.
+// Microsoft sent the browser back without a sign-in. A work or school
+// mailbox usually needs its IT to approve Tabellar first (AADSTS65001,
+// 90094), which the page on the website is written for; read only is
+// approved more readily.
+const IT_PAGE = "https://gnasseem.github.io/tabellar/it.html";
+function microsoftRefused(said: string, home: string): string {
+  const code = said.match(/AADSTS\d+/)?.[0];
+  const line = said.split(/\r?\n/)[0].replace(/[<>&"]/g, "").slice(0, 300);
+  return `<p>Microsoft said: ${line}</p>
+<p>A work or school mailbox often needs its IT to approve an app before anyone can connect it. <a href="${IT_PAGE}">This page</a> is written for them: send them its link${code ? `, and the code ${code}` : ""}.</p>
+<p>Read only is approved more readily. Tabellar then sorts your mail and makes your Brief and todos, but cannot send, save drafts in Outlook, archive there or change your calendar. <a href="/oauth/start?provider=microsoft&amp;read=1">Connect read only</a></p>
+<p><a href="${home}">Back to Tabellar</a></p>`;
+}
+
 async function completeSignIn(code: string, state: string): Promise<boolean> {
   if (isMicrosoftState(state)) {
     const m = await finishMicrosoftSignIn(code, state);
-    return connectAccount({ provider: "microsoft", address: m.email, name: m.name, tokenRef: m.tokenRef });
+    return connectAccount({ provider: "microsoft", address: m.email, name: m.name, tokenRef: m.tokenRef, readOnly: m.readOnly });
   }
   const g = await finishSignIn(code, state);
   return connectAccount({ provider: "gmail", address: g.email, name: g.name, picture: g.picture, tokenRef: g.tokenRef });
@@ -252,7 +266,7 @@ export function startServer({ headless = false, stop = () => {} } = {}): Promise
           // sends the browser on to the name in the state.
           const back = outside ? process.env.TABELLAR_MICROSOFT_RETURN : `http://localhost:${port}/oauth/callback`;
           if (!back) return send(res, 400, page("Outlook sign-in is not set up", "<p><a href=\"/\">Back to Tabellar</a></p>"), "text/html; charset=utf-8");
-          res.writeHead(302, { Location: microsoftSignInUrl(back, outside ? pub.hostname : "") });
+          res.writeHead(302, { Location: microsoftSignInUrl(back, outside ? pub.hostname : "", url.searchParams.get("read") === "1") });
           return res.end();
         }
         if (!googleClient() || outside) {
@@ -268,6 +282,7 @@ export function startServer({ headless = false, stop = () => {} } = {}): Promise
         const err = url.searchParams.get("error");
         if (outside && !hasCookie) return send(res, 401, "Not signed in");
         const home = outside ? `${pub.origin}/` : `http://127.0.0.1:${port}/`;
+        if (err && url.searchParams.get("state")?.startsWith("ms.")) return send(res, 400, page("Not connected", microsoftRefused(url.searchParams.get("error_description") || err, home)), "text/html; charset=utf-8");
         if (err) return send(res, 400, page("Sign-in cancelled", `<p>The sign-in said: ${err.replace(/[<>&]/g, "")}. <a href="${home}">Back to Tabellar</a></p>`), "text/html; charset=utf-8");
         try {
           await completeSignIn(url.searchParams.get("code") ?? "", url.searchParams.get("state") ?? "");

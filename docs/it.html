@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>For IT: approving Tabellar, Tabellar</title>
+    <meta name="description" content="What Tabellar is, where mail goes, the permissions it asks for, and how a Microsoft 365 or Google Workspace administrator approves it." />
+    <link rel="icon" href="logo.svg" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body class="plain">
+    <nav aria-label="Main">
+      <a class="brand" href="./"><img src="logo.svg" alt="" width="30" height="30" />Tabellar</a>
+      <a href="./#install">Install</a>
+      <a href="https://github.com/gnasseem/tabellar">Source</a>
+    </nav>
+    <main><article>
+
+      <h1>For IT: approving Tabellar</h1>
+      <p>Someone in your organisation would like to connect their work mailbox to Tabellar, and your tenant asks an administrator to approve apps first. This page says what Tabellar is, where the mail goes, what each permission is for, and how to approve it.</p>
+
+      <h2>What Tabellar is</h2>
+      <p>An email assistant that runs on the person's own computer. It sorts and summarises their mail, writes reply drafts for them to check, keeps their todos and meetings, and each morning lists what needs them. It is open source under the MIT licence: <a href="https://github.com/gnasseem/tabellar">github.com/gnasseem/tabellar</a>. There is no Tabellar account and no telemetry.</p>
+
+      <h2>Where the mail goes</h2>
+      <ul>
+        <li><b>The person's computer.</b> Mail, calendar entries and what Tabellar makes of them are kept in one database file in their home folder. Sign-in tokens are kept in the macOS Keychain, or in a file encrypted with a passphrase. Tabellar listens only on that computer.</li>
+        <li><b>The AI model they choose, and only that.</b> Either a model on the same computer (through Ollama), so no mail leaves it, or a cloud provider of their own choosing, reached directly from their computer with their own key. Tabellar's developer runs no server that receives mail.</li>
+        <li>The one exception is Tabellar++, a paid plan where Tabellar runs on a server we rent. If the person uses it, the <a href="privacy.html">privacy policy</a> says what that means.</li>
+      </ul>
+      <p>Tabellar has no function that deletes mail. Below its highest level it never sends anything on its own: drafts wait for the person. At the highest level, which the person turns on themselves, it sends only a reply to the person who wrote, after a waiting period in which it can be cancelled.</p>
+
+      <h2>Microsoft 365</h2>
+      <p>Application (client) ID: <code>5d0d05a5-5f0d-4942-a765-49eeb696596f</code>. It is a public client (desktop app) with delegated permissions only; it never acts as itself and holds no secret.</p>
+      <table>
+        <thead><tr><th>Permission</th><th>What it is for</th></tr></thead>
+        <tbody>
+          <tr><td><code>Mail.ReadWrite</code></td><td>Read mail to sort, summarise and show it; save reply drafts in Drafts; archive and add categories when the person asks.</td></tr>
+          <tr><td><code>Mail.Send</code></td><td>Send the mail the person writes or approves.</td></tr>
+          <tr><td><code>Calendars.ReadWrite</code></td><td>Find free times when someone asks for a meeting; put on the calendar a meeting the person approves, and move or cancel one Tabellar made.</td></tr>
+          <tr><td><code>MailboxSettings.Read</code></td><td>The person's time zone and working hours.</td></tr>
+          <tr><td><code>User.Read</code>, <code>openid</code>, <code>email</code>, <code>profile</code>, <code>offline_access</code></td><td>Which account signed in, and staying signed in.</td></tr>
+        </tbody>
+      </table>
+      <p><b>Read only</b> is also offered: <code>Mail.Read</code> and <code>Calendars.Read</code> in place of the first three. Tabellar then sorts mail and makes the person's list of what needs them, but cannot send, save drafts, archive or change the calendar.</p>
+      <p>To approve it for your organisation, an administrator can either:</p>
+      <ol>
+        <li>Open the approval link and sign in as an administrator: <a href="https://login.microsoftonline.com/organizations/v2.0/adminconsent?client_id=5d0d05a5-5f0d-4942-a765-49eeb696596f&amp;scope=https%3A%2F%2Fgraph.microsoft.com%2FUser.Read%20https%3A%2F%2Fgraph.microsoft.com%2FMail.ReadWrite%20https%3A%2F%2Fgraph.microsoft.com%2FMail.Send%20https%3A%2F%2Fgraph.microsoft.com%2FCalendars.ReadWrite%20https%3A%2F%2Fgraph.microsoft.com%2FMailboxSettings.Read&amp;redirect_uri=http%3A%2F%2Flocalhost%2Foauth%2Fcallback">approve full access</a>, or <a href="https://login.microsoftonline.com/organizations/v2.0/adminconsent?client_id=5d0d05a5-5f0d-4942-a765-49eeb696596f&amp;scope=https%3A%2F%2Fgraph.microsoft.com%2FUser.Read%20https%3A%2F%2Fgraph.microsoft.com%2FMail.Read%20https%3A%2F%2Fgraph.microsoft.com%2FCalendars.Read%20https%3A%2F%2Fgraph.microsoft.com%2FMailboxSettings.Read&amp;redirect_uri=http%3A%2F%2Flocalhost%2Foauth%2Fcallback">approve read only</a>. Microsoft lists the permissions and asks to accept them for the organisation. Afterwards the browser goes on to a <code>localhost</code> address, which may not load on your computer; the approval is recorded all the same.</li>
+        <li>Or, once someone in your organisation has tried to connect, open the <a href="https://entra.microsoft.com">Microsoft Entra admin center</a>, then Enterprise applications, Tabellar, Permissions, and choose Grant admin consent.</li>
+      </ol>
+      <p>After either, the person connects with one click. Access can be removed at any time by deleting Tabellar from Enterprise applications.</p>
+
+      <h2>Google Workspace</h2>
+      <p>OAuth client ID: <code>128573573035-8c8cgs7na3dnndtm2k21tu7nb8hii2f0.apps.googleusercontent.com</code>. It is an installed app with no secret of its own that matters (Google treats a desktop app's secret as public).</p>
+      <table>
+        <thead><tr><th>Scope</th><th>What it is for</th></tr></thead>
+        <tbody>
+          <tr><td><code>gmail.modify</code></td><td>Read mail to sort, summarise and show it; save reply drafts; send the mail the person writes or approves; add labels and archive when asked. No permanent delete.</td></tr>
+          <tr><td><code>calendar.readonly</code></td><td>Free times on the calendars the person may see, when someone asks for a meeting.</td></tr>
+          <tr><td><code>calendar.events</code></td><td>Put on the calendar a meeting the person approves, and move or cancel one Tabellar made.</td></tr>
+          <tr><td><code>contacts.readonly</code>, <code>contacts.other.readonly</code>, <code>directory.readonly</code></td><td>Suggest recipients, and tell mail from people the person knows from mail from strangers. Read only.</td></tr>
+          <tr><td><code>openid</code>, <code>email</code>, <code>profile</code></td><td>Which account signed in.</td></tr>
+        </tbody>
+      </table>
+      <p>To approve it: in the <a href="https://admin.google.com">Google Admin console</a>, open Security, Access and data control, API controls, Manage Third-Party App Access. Choose Add app, then OAuth App Name Or Client ID, paste the client ID above, pick Tabellar, choose who it applies to, and set it to Trusted.</p>
+
+      <h2>Questions</h2>
+      <p>The code that uses each permission is public. Questions go to the <a href="https://github.com/gnasseem/tabellar/issues">issue tracker</a>.</p>
+    </article></main>
+    <footer>
+      <a class="brand" href="./"><img src="logo.svg" alt="" width="30" height="30" />Tabellar</a>
+      <a href="privacy.html">Privacy</a>
+      <a href="https://github.com/gnasseem/tabellar">Source on GitHub</a>
+    </footer>
+  </body>
+</html>

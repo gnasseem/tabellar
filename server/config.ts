@@ -195,7 +195,7 @@ export const secrets = { ...(KEYCHAIN ? keychain : file) };
 
 // Sign-ins under way (Google's and Microsoft's), kept with the secrets for ten
 // minutes, so one that comes back while Tabellar restarts is not lost.
-type SignIn = { verifier: string; redirectUri: string; expires: number };
+type SignIn = { verifier: string; redirectUri: string; expires: number; readOnly?: boolean };
 const liveSignIns = (): Record<string, SignIn> => Object.fromEntries(Object.entries(JSON.parse(secrets.get("sign-ins") ?? "{}") as Record<string, SignIn>).filter(([, v]) => v.expires > Date.now()));
 export const signIns = {
   add(state: string, v: SignIn): void {

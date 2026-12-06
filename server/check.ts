@@ -5,7 +5,7 @@
 // through the real analysis first.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { decide, normalizeLevel, proposalHash, looksLikeInstructions, checkAutoSend, GAP, CAP_PER_CYCLE, CAP_PER_DAY, type AutoSend } from "./policy.ts";
 import * as gmail from "./gmail.ts";
@@ -2656,6 +2656,51 @@ ok("what was asked in seven days is counted against the mail that came", () => {
   assert.equal(askedOf7.asked, 5);
   assert.equal(askedOf7.per100, Math.round((5 / askedOf7.mail) * 100));
 });
+
+// ── Work mailboxes ──────────────────────────────────────────────────────────
+console.log("\nWork mailboxes");
+{
+  const ms = await import("./microsoft.ts");
+  const { SCOPES: GOOGLE_SCOPES } = await import("./google.ts");
+  const { BUILT_IN_GOOGLE, BUILT_IN_MICROSOFT } = await import("./config.ts");
+  // The website is in a checkout, not in the npm package.
+  const it = new URL("../docs/it.html", import.meta.url);
+  const page = existsSync(it) ? readFileSync(it, "utf8") : null;
+  if (page) ok("the page for IT names Tabellar's own client ids and every permission the code asks for", () => {
+    assert.ok(page.includes(BUILT_IN_MICROSOFT) && page.includes(BUILT_IN_GOOGLE.clientId));
+    for (const s of [...ms.SCOPES, ...ms.READ_SCOPES]) assert.ok(page.includes(`<code>${s}</code>`), s);
+    for (const s of GOOGLE_SCOPES) assert.ok(page.includes(`<code>${s.replace("https://www.googleapis.com/auth/", "")}</code>`), s);
+    for (const set of [ms.SCOPES, ms.READ_SCOPES]) {
+      const graph = set.filter((x) => /^[A-Z]/.test(x)).map((x) => `https://graph.microsoft.com/${x}`).join(" ");
+      assert.ok(page.includes(encodeURIComponent(graph)), `admin consent for ${graph}`);
+    }
+  });
+  const kept = new Map([["microsoft:readonly", JSON.stringify({ refresh_token: "r", read: true })]]);
+  secrets.get = (ref) => kept.get(ref) ?? null;
+  secrets.set = (ref, value) => void kept.set(ref, value);
+  const calls: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    calls.push(`${init?.method ?? "GET"} ${url} ${url.includes("/token") ? String(init?.body) : ""}`);
+    if (url.includes("/oauth2/v2.0/token")) return new Response(JSON.stringify({ access_token: "a", expires_in: 3600 }), { status: 200 });
+    return new Response(JSON.stringify({ value: [] }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const box = { id: "x", user_id: "u", address: "me@work.example", token_ref: "microsoft:readonly", history_id: null, server: null };
+    await assert.rejects(ms.microsoftMailbox.send(box, { from: "me@work.example", to: ["a@b.example"], subject: "s", html: "h" }), /read only/);
+    await assert.rejects(ms.microsoftMailbox.calendar!.create(box, { title: "t", description: "", start: "2027-01-05T10:00", end: "2027-01-05T11:00", timeZone: "UTC", attendees: [] }, false), /read only/);
+    await ms.microsoftMailbox.modify(box, ["m1"], [], ["INBOX", "UNREAD"]);
+    ok("an Outlook mailbox connected read only refreshes with read scopes and no write reaches Graph", () => {
+      assert.ok(calls.length > 0 && calls.every((c) => c.startsWith("GET ") || c.includes("/oauth2/v2.0/token")), calls.join("\n"));
+      const token = decodeURIComponent(String(calls.find((c) => c.includes("/oauth2/v2.0/token"))).replace(/\+/g, " "));
+      assert.ok(token.includes("Mail.Read ") && !token.includes("Mail.ReadWrite") && !token.includes("Mail.Send"), token);
+      assert.ok(JSON.parse(kept.get("microsoft:readonly")!).read);
+    });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
 
 // ── Telegram ────────────────────────────────────────────────────────────────
 console.log("\nTelegram");

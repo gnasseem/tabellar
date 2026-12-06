@@ -37,6 +37,7 @@ export type Account = {
   default_from: string | null;
   is_default: boolean;
   paused: boolean;
+  read_only?: boolean;
   read_at: string | null;
   synced_at?: string | null;
   created_at: string;
@@ -137,6 +138,7 @@ export async function accountsForWindow(userId: string) {
     address: a.address,
     is_default: a.id === def?.id,
     paused: a.paused,
+    read_only: !!a.read_only,
     from: addressesOf(a).map((s) => ({ address: s.address, name: s.name })),
     default_from: defaultFrom(a),
   }));
@@ -187,7 +189,7 @@ const HIDDEN = ["sent", "scheduled", "files", "labels", "newsletters"];
 // an account signed in to again keeps its row and settings. A new mailbox is
 // read straight away: the first read for the first one, its own read for one
 // more. Returns whether nothing is stored yet.
-export async function connectAccount(a: { provider: string; address: string; name: string; picture?: string | null; tokenRef: string; server?: ImapServer | null }): Promise<boolean> {
+export async function connectAccount(a: { provider: string; address: string; name: string; picture?: string | null; tokenRef: string; server?: ImapServer | null; readOnly?: boolean }): Promise<boolean> {
   const address = a.address.toLowerCase();
   let { data: profile } = await db.from("profiles").select("id").limit(1).maybeSingle();
   if (!profile) {
@@ -202,7 +204,7 @@ export async function connectAccount(a: { provider: string; address: string; nam
   const saved = await db
     .from("accounts")
     .upsert(
-      { user_id: userId, provider: a.provider, address, token_ref: a.tokenRef, server: a.server ?? null, ...(existing ? {} : { is_default: !others }) },
+      { user_id: userId, provider: a.provider, address, token_ref: a.tokenRef, server: a.server ?? null, read_only: !!a.readOnly, ...(existing ? {} : { is_default: !others }) },
       { onConflict: "user_id,address" },
     )
     .select("*")

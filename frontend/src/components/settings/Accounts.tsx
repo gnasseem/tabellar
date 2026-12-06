@@ -119,6 +119,7 @@ export default function Accounts() {
             }
             text={[
               nameOf(a.choice),
+              a.read_only && "Read only: nothing is sent, saved or changed in it",
               a.paused ? "Paused" : a.from.length > 1 ? `Also sends as ${a.from.filter((f) => f.address !== a.address.toLowerCase()).map((f) => f.address).join(", ")}` : "",
             ].filter(Boolean).join(". ") || undefined}
           >
@@ -143,7 +144,7 @@ export default function Accounts() {
                     </button>
                   )}
                   <button role="menuitem" className="pop-item" onClick={() => (setMenu(null), again(a.provider))}>
-                    {a.provider === "imap" ? "Change the app password" : "Sign in again"}
+                    {a.provider === "imap" ? "Change the app password" : a.read_only ? "Connect with full access" : "Sign in again"}
                   </button>
                   <button role="menuitem" className="pop-item text-danger" onClick={() => remove(a.id, a.address)}>
                     Remove

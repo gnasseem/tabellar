@@ -50,14 +50,45 @@ export default function AddMailbox({ state, refresh, google, beforeSignIn, onAdd
       </div>
       <div key={choice.id} className="ob-enter">
         {choice.provider === "gmail" ? (
-          (google ?? <SignIn href="/oauth/start" label="Sign in with Google" before={beforeSignIn} />)
+          <>
+            {google ?? <SignIn href="/oauth/start" label="Sign in with Google" before={beforeSignIn} />}
+            <WorkMailbox />
+          </>
         ) : choice.provider === "microsoft" ? (
-          <Outlook choice={choice} state={state} refresh={refresh} before={beforeSignIn} />
+          <>
+            <Outlook choice={choice} state={state} refresh={refresh} before={beforeSignIn} />
+            {choice.ready && <WorkMailbox readOnly before={beforeSignIn} />}
+          </>
         ) : (
           <PasswordForm choice={choice} onAdded={onAdded} />
         )}
       </div>
     </div>
+  );
+}
+
+// A work or school mailbox may need its IT to approve Tabellar; the page on
+// the website is written for them. Outlook can also connect read only, which
+// IT approves more readily.
+const IT_PAGE = "https://gnasseem.github.io/tabellar/it.html";
+function WorkMailbox({ readOnly, before }: { readOnly?: boolean; before?: () => void }) {
+  return (
+    <p className="mt-3 text-xs leading-normal text-ink2">
+      A work mailbox your IT has not approved yet?{" "}
+      {readOnly && (
+        <>
+          <a className="underline" href="/oauth/start?provider=microsoft&read=1" onClick={before}>
+            Connect read only
+          </a>
+          , or send IT{" "}
+        </>
+      )}
+      {!readOnly && "Send IT "}
+      <a className="underline" href={IT_PAGE} target="_blank" rel="noreferrer">
+        this page
+      </a>
+      .
+    </p>
   );
 }
 

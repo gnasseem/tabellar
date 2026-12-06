@@ -2,6 +2,10 @@
 // and delta queries for what changed. microsoftMailbox is the "microsoft"
 // mailbox in providers.ts.
 //
+// Read only (READ_SCOPES) is a choice at sign-in, which IT approves more
+// readily: every write to Graph is then refused before it is made, and
+// labels and read state stay in Tabellar.
+//
 // Sign-in is OAuth for installed apps with PKCE against Tabellar's own app, or
 // the one the user registered in Microsoft's Azure portal (config.json
 // microsoftClientId; a public client, so there is no secret). Microsoft sends the browser back to
@@ -23,7 +27,10 @@ import { isReceipt, receiptOf } from "./receipts.ts";
 
 const LOGIN = "https://login.microsoftonline.com/common/oauth2/v2.0";
 const GRAPH = "https://graph.microsoft.com/v1.0";
-const SCOPES = ["offline_access", "openid", "email", "profile", "User.Read", "Mail.ReadWrite", "Mail.Send", "Calendars.ReadWrite", "MailboxSettings.Read"];
+export const SCOPES = ["offline_access", "openid", "email", "profile", "User.Read", "Mail.ReadWrite", "Mail.Send", "Calendars.ReadWrite", "MailboxSettings.Read"];
+export const READ_SCOPES = ["offline_access", "openid", "email", "profile", "User.Read", "Mail.Read", "Calendars.Read", "MailboxSettings.Read"];
+// A POST that only reads: other people's free times.
+const READS = /\/calendar\/getSchedule$/;
 const DAY = 86_400_000;
 
 export const microsoftClientId = () => loadConfig().microsoftClientId || BUILT_IN_MICROSOFT;
@@ -32,21 +39,27 @@ export const microsoftClientId = () => loadConfig().microsoftClientId || BUILT_I
 
 const accessTokens = new Map<string, { token: string; expires: number }>();
 const refreshing = new Map<string, Promise<string>>();
+// Token refs connected read only, known once their token has been read.
+const readOnly = new Set<string>();
 
-async function tokenRequest(params: Record<string, string>): Promise<{ access_token: string; refresh_token?: string; expires_in?: number }> {
+export const READ_ONLY = "This Outlook mailbox is connected read only, so Tabellar cannot send from it, save drafts in it or change its calendar. To allow that, connect it again with full access from Settings, Accounts.";
+
+async function tokenRequest(params: Record<string, string>, read = false): Promise<{ access_token: string; refresh_token?: string; expires_in?: number }> {
   const res = await fetch(`${LOGIN}/token`, {
     method: "POST",
     signal: AbortSignal.timeout(30_000),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ client_id: microsoftClientId(), scope: SCOPES.join(" "), ...params }),
+    body: new URLSearchParams({ client_id: microsoftClientId(), scope: (read ? READ_SCOPES : SCOPES).join(" "), ...params }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(`Microsoft refused the sign-in: ${data.error_description ?? data.error ?? res.status}`), { status: 401 });
   return data;
 }
 
-function keep(ref: string, t: { access_token: string; refresh_token?: string; expires_in?: number }) {
-  if (t.refresh_token) secrets.set(ref, JSON.stringify({ refresh_token: t.refresh_token }));
+function keep(ref: string, t: { access_token: string; refresh_token?: string; expires_in?: number }, read: boolean) {
+  if (read) readOnly.add(ref);
+  else readOnly.delete(ref);
+  if (t.refresh_token) secrets.set(ref, JSON.stringify({ refresh_token: t.refresh_token, ...(read ? { read: true } : {}) }));
   accessTokens.set(ref, { token: t.access_token, expires: Date.now() + ((t.expires_in ?? 3600) - 120) * 1000 });
 }
 
@@ -58,8 +71,9 @@ function accessToken(ref: string, renew = false): Promise<string> {
   const run = (async () => {
     const stored = secrets.get(ref);
     if (!stored) throw Object.assign(new Error("This Microsoft account is not connected here. Sign in again."), { status: 401 });
-    const t = await tokenRequest({ grant_type: "refresh_token", refresh_token: JSON.parse(stored).refresh_token });
-    keep(ref, t);
+    const { refresh_token, read } = JSON.parse(stored) as { refresh_token: string; read?: boolean };
+    const t = await tokenRequest({ grant_type: "refresh_token", refresh_token }, !!read);
+    keep(ref, t, !!read);
     return t.access_token;
   })().finally(() => refreshing.delete(ref));
   refreshing.set(ref, run);
@@ -68,16 +82,16 @@ function accessToken(ref: string, renew = false): Promise<string> {
 
 
 // `host` is the public name the browser is to be sent on to, if there is one.
-export function microsoftSignInUrl(redirectUri: string, host = ""): string {
+export function microsoftSignInUrl(redirectUri: string, host = "", read = false): string {
   const state = `ms.${randomBytes(24).toString("base64url")}${host ? `.${host}` : ""}`;
   const verifier = randomBytes(48).toString("base64url");
-  signIns.add(state, { verifier, redirectUri, expires: Date.now() + 10 * 60_000 });
+  signIns.add(state, { verifier, redirectUri, expires: Date.now() + 10 * 60_000, ...(read ? { readOnly: true } : {}) });
   const q = new URLSearchParams({
     client_id: microsoftClientId(),
     response_type: "code",
     redirect_uri: redirectUri,
     response_mode: "query",
-    scope: SCOPES.join(" "),
+    scope: (read ? READ_SCOPES : SCOPES).join(" "),
     state,
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
     code_challenge_method: "S256",
@@ -88,16 +102,17 @@ export function microsoftSignInUrl(redirectUri: string, host = ""): string {
 
 export const isMicrosoftState = (state: string) => state.startsWith("ms.") && signIns.has(state);
 
-export async function finishMicrosoftSignIn(code: string, state: string): Promise<{ email: string; name: string; tokenRef: string }> {
+export async function finishMicrosoftSignIn(code: string, state: string): Promise<{ email: string; name: string; tokenRef: string; readOnly: boolean }> {
   const p = signIns.take(state);
   if (!p) throw new Error("This sign-in link has expired. Start again.");
-  const t = await tokenRequest({ grant_type: "authorization_code", code, redirect_uri: p.redirectUri, code_verifier: p.verifier });
+  const read = !!p.readOnly;
+  const t = await tokenRequest({ grant_type: "authorization_code", code, redirect_uri: p.redirectUri, code_verifier: p.verifier }, read);
   const me = await (await fetch(`${GRAPH}/me?$select=mail,userPrincipalName,displayName`, { headers: { Authorization: `Bearer ${t.access_token}` } })).json();
   const email = String(me.mail || me.userPrincipalName || "").toLowerCase();
   if (!email) throw new Error("Microsoft did not say which account signed in.");
   const tokenRef = `microsoft:${createHash("sha256").update(email).digest("hex").slice(0, 16)}`;
-  keep(tokenRef, t);
-  return { email, name: String(me.displayName || email.split("@")[0]), tokenRef };
+  keep(tokenRef, t, read);
+  return { email, name: String(me.displayName || email.split("@")[0]), tokenRef, readOnly: read };
 }
 
 // ── Graph ───────────────────────────────────────────────────────────────────
@@ -107,11 +122,13 @@ export async function finishMicrosoftSignIn(code: string, state: string): Promis
 async function graph(a: Box, path: string, init: RequestInit = {}): Promise<any> {
   let renew = false;
   for (let attempt = 0; ; attempt++) {
+    const token = await accessToken(a.token_ref, renew);
+    if (init.method && init.method !== "GET" && readOnly.has(a.token_ref) && !READS.test(path.split("?")[0])) throw Object.assign(new Error(READ_ONLY), { status: 403 });
     const res = await fetch(path.startsWith("https://") ? path : `${GRAPH}${path}`, {
       ...init,
       signal: AbortSignal.timeout(30_000),
       headers: {
-        Authorization: `Bearer ${await accessToken(a.token_ref, renew)}`,
+        Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
         Prefer: 'IdType="ImmutableId", outlook.body-content-type="html", outlook.timezone="UTC", odata.maxpagesize=200',
         ...(init.headers ?? {}),
@@ -635,6 +652,9 @@ export const microsoftMailbox: Mail = {
   labelNames: async (a) => (await pages(a, "/me/outlook/masterCategories").catch(() => [])).map((c) => String(c.displayName)),
 
   async modify(a, ids, add, remove) {
+    // Read only: archive, read and labels stay in Tabellar.
+    await accessToken(a.token_ref);
+    if (readOnly.has(a.token_ref)) return;
     const system = new Set(["INBOX", "UNREAD", "STARRED"]);
     const addCats = add.filter((l) => !system.has(l));
     const dropCats = remove.filter((l) => !system.has(l));

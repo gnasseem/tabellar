@@ -167,7 +167,7 @@ export const putInDrafts = serial(async (userId: string, id: string): Promise<bo
   const row = data as unknown as Row | null;
   if (!row?.emails || row.source !== "tabellar" || row.edited_at) return false;
   const account = await accountById(userId, row.emails.account_id);
-  if (!account?.token_ref || account.paused || (row.account_id && row.account_id !== account.id)) return false;
+  if (!account?.token_ref || account.paused || account.read_only || (row.account_id && row.account_id !== account.id)) return false;
   const threadId = row.emails.thread_id ?? undefined;
   const there = await mail(account).drafts(account);
   const own = there.find((d) => d.id === row.gmail_draft_id);

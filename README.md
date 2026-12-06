@@ -172,7 +172,7 @@ Tabellar signs in to both servers to check the password before it keeps the acco
 
 ### Outlook and Microsoft 365
 
-Choose Outlook when adding a mailbox and **Sign in with Microsoft**: Tabellar signs in through an app it has registered with Microsoft. Many organisations let only their administrator approve an app that reads mail; personal Outlook accounts do not need that.
+Choose Outlook when adding a mailbox and **Sign in with Microsoft**: Tabellar signs in through an app it has registered with Microsoft. Many organisations let only their administrator approve an app that reads mail; personal Outlook accounts do not need that. When Microsoft refuses, Tabellar says so and points to [a page written for your IT](https://gnasseem.github.io/tabellar/it.html) (what Tabellar is, where mail goes, each permission and why, and how to approve it for the organisation, in Microsoft 365 or Google Workspace). **Connect read only**, under the sign-in button, asks only to read mail and the calendar, which IT approves more readily: Tabellar then sorts mail and makes your Brief and todos, but sends nothing, saves no drafts and changes nothing in that mailbox or its calendar. Settings, Accounts connects it again with full access.
 
 To sign in through an app of your own instead, register one at [entra.microsoft.com](https://entra.microsoft.com) (App registrations, New registration): any name, **Any Entra ID Tenant + Personal Microsoft accounts**, and the platform **Public client/native (mobile & desktop)** with `http://localhost/oauth/callback`. Then run `tabellar setup microsoft` and paste its Application (client) ID. A personal Microsoft account needs a directory of its own for this, which a free Azure account gives it.
 

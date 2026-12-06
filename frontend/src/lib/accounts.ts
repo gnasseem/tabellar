@@ -12,6 +12,7 @@ export type Account = {
   address: string;
   is_default: boolean;
   paused: boolean;
+  read_only: boolean;
   from: { address: string; name: string }[];
   default_from: string;
 };

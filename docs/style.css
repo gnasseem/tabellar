@@ -568,6 +568,33 @@ article li {
 article code {
   font: 500 0.82em ui-monospace, "SF Mono", Menlo, monospace;
 }
+article ol {
+  margin: 0.8em 0 0;
+  padding-left: 1.4em;
+}
+article ol + p,
+article table + p {
+  margin-top: 0.9em;
+}
+article code {
+  overflow-wrap: anywhere;
+}
+article table {
+  width: 100%;
+  margin-top: 1em;
+  border-collapse: collapse;
+  font-size: 0.94em;
+}
+article th,
+article td {
+  padding: 10px 12px 10px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+article th {
+  font-weight: 600;
+}
 
 @media (max-width: 900px) {
   .tiles {

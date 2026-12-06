@@ -63,6 +63,8 @@ const SCHEMA: Record<string, { cols: Record<string, string>; unique?: string[][]
       id: "uuid pk =uuid", user_id: "uuid !", provider: 'text ! ="gmail"', address: "text !", token_ref: "text !",
       history_id: "text", server: "json", send_as: "json ! =[]", send_as_at: "time", default_from: "text",
       is_default: "bool ! =false", paused: "bool ! =false", read_at: "time",
+      // Connected with read-only permissions (Outlook): nothing is changed in the mailbox or its calendar.
+      read_only: "bool ! =false",
       // When its mail was last brought in (awake.ts).
       synced_at: "time", created_at: "time ! =now",
     },
