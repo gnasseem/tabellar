@@ -66,6 +66,7 @@ export function Telegram() {
   };
 
   return (
+    <>
     <Group title="Telegram">
       {!state ? (
         error ? <ErrorLine text={error} /> : loadingLines
@@ -182,6 +183,80 @@ export function Telegram() {
           </button>
         </Row>
       )}
+    </Group>
+    {state?.paired && state.bot && <Assistants bot={state.bot} />}
+    </>
+  );
+}
+
+// Assistants (server/delegates.ts): someone who gets the lines handed to them
+// in their own chat with this bot, after sending the code given here.
+type Assistant = { id: string; name: string; paired: boolean; code: string | null; holding: number };
+
+function Assistants({ bot }: { bot: string }) {
+  const [list, setList] = useState<Assistant[] | null>(null);
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  const load = useCallback(() => {
+    (api("/delegates") as Promise<{ delegates: Assistant[] }>).then((r) => setList(r.delegates)).catch((e) => setError((e as Error).message));
+  }, []);
+  useEffect(load, [load]);
+  // Until each one has sent their code.
+  const pairing = !!list?.some((a) => !a.paired && a.code);
+  useEffect(() => {
+    if (!pairing) return;
+    const timer = setInterval(load, POLL_MS);
+    return () => clearInterval(timer);
+  }, [pairing, load]);
+  const run = async (path: string, body: unknown) => {
+    setError("");
+    try {
+      await api(path, body);
+      load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  return (
+    <Group title="Assistants" note="An assistant sees only what you hand them, with its email, in their own chat with your bot. They can answer it; anything that sends as you comes back to you for one tap.">
+      {(list ?? []).map((a) => (
+        <Row
+          key={a.id}
+          name={a.name}
+          text={
+            a.paired ? (
+              a.holding ? `Has ${a.holding === 1 ? "1 line" : `${a.holding} lines`} of yours` : "Hand them a line from the Brief"
+            ) : a.code ? (
+              <>
+                Have them send <span className="select-all font-mono font-medium text-ink2">{a.code}</span> to @{bot}, within a day
+              </>
+            ) : (
+              "The code ran out"
+            )
+          }
+        >
+          {!a.paired && a.code && (
+            <a className="btn btn-sm" href={`https://t.me/${bot}?start=${a.code}`} target="_blank" rel="noreferrer">
+              Their link
+            </a>
+          )}
+          {!a.paired && !a.code && (
+            <button className="btn btn-sm" onClick={() => run("/delegates/code", { id: a.id })}>
+              New code
+            </button>
+          )}
+          <button className="btn btn-plain btn-sm" onClick={() => run("/delegates/remove", { id: a.id })}>
+            Remove
+          </button>
+        </Row>
+      ))}
+      <form className="flex min-h-setting items-center gap-2 py-row2" onSubmit={(e) => (e.preventDefault(), name.trim() && run("/delegates/add", { name }).then(() => setName("")))}>
+        <input className="input min-w-0 flex-1" value={name} onChange={(e) => setName(e.target.value)} placeholder="Their name" aria-label="Assistant's name" maxLength={60} />
+        <button className="btn btn-sm" disabled={!name.trim()}>
+          Add assistant
+        </button>
+      </form>
+      <ErrorLine text={error} />
     </Group>
   );
 }

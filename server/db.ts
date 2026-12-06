@@ -288,6 +288,15 @@ const SCHEMA: Record<string, { cols: Record<string, string>; unique?: string[][]
       relay: "bool ! =false",
     },
   },
+  // Assistants the user hands lines of the Brief to (delegates.ts): their own
+  // Telegram chat with the user's bot, the code that pairs it, the messages
+  // sent there whose buttons still answer, and what is in their hands now.
+  delegates: {
+    cols: {
+      id: "uuid pk =uuid", user_id: "uuid !", name: "text !", chat: "int", code: "text", code_until: "time",
+      messages: "json ! =[]", handed: "json ! ={}", created_at: "time ! =now",
+    },
+  },
   // Browsers that take Web Push (push.ts): the push service's address and the
   // browser's keys for encrypting to it.
   push_subscriptions: {

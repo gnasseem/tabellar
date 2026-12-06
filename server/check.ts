@@ -3386,6 +3386,63 @@ ok("/pause and /resume, Waiting and Replies from the keyboard, help, and remembe
   voiceWire.fetch = realFetch;
 }
 
+// An assistant: paired with a code in their own chat, handed lines, and what
+// sends as the user comes back to the user.
+{
+  const delegatesModule = await import("./delegates.ts");
+  const { brief: briefNow } = await import("./brief.ts");
+  const SAM = 5550007777;
+  const toSam = () => tgCalls.filter((c) => c.method === "sendMessage" && c.body.chat_id === SAM);
+  const { id: samId } = await delegatesModule.addDelegate(ansUser, "Sam Hart");
+  const samCode = (await delegatesModule.delegatesOf(ansUser))[0].code!;
+  tgText("/start WRONGCODE", SAM);
+  tgText(`/start ${samCode}`, SAM);
+  await until("Sam paired", () => toSam().some((c) => /^This is Iris Vale's Tabellar/.test(c.body.text)));
+  const samMail = await ansMail("sam1", { subject: "Venue" });
+  await db.from("email_processed").insert({ user_id: ansUser, email_id: samMail, category: "action-required", summary: "Asks if the venue is booked.", quick_actions: [], engine_at: new Date().toISOString() });
+  const samDraft = await ansDraft(samMail, "Hi Ann,\n\nYes, it is booked.\n\nBest,\nIris");
+  const samTodoMail = await ansMail("sam2", { subject: "Form" });
+  const samTodo = (await db.from("todos").insert({ user_id: ansUser, email_id: samTodoMail, text: "Fill in the venue form", source: "tabellar" }).select("id").single()).data!.id as string;
+  // The user's card has Hand to Sam Hart.
+  tellAll({ title: "Ann Lee", subtitle: "Reply draft ready", body: "Asks if the venue is booked.", emails: [samMail] });
+  await telegram.idle();
+  await tgPress(tgMessageId, buttonOf(last(), "More").callback_data);
+  const ownerCard = last("editMessageText");
+  const handAnswer = await tgPress(tgMessageId, buttonOf(ownerCard, "Hand to Sam Hart").callback_data);
+  await until("the card in Sam's chat", () => toSam().some((c) => buttons(c.body).some((b) => b.text === "Send reply")));
+  const samCard = toSam().at(-1)!;
+  const samCardId = tgCalls.filter((c) => c.method === "sendMessage").at(-1)!.id;
+  const leftOut = !(await briefNow(ansUser, { all: true })).needs.some((n) => n.key === `draft:${samDraft}`);
+  const sentBefore = sent.length;
+  await tgPress(samCardId, buttonOf(samCard.body, "Send reply").callback_data, SAM);
+  await until("the user asked for their yes", () => /^Sam Hart says: Send reply/.test(last().text) && last().chat_id === IRIS);
+  const backToOwner = last();
+  const backInBrief = (await briefNow(ansUser, { all: true })).needs.some((n) => n.key === `draft:${samDraft}`);
+  await delegatesModule.hand(ansUser, `todo:${samTodo}`, samId);
+  await until("the todo in Sam's chat", () => toSam().some((c) => /Fill in the venue form/.test(c.body.text)));
+  const todoCard = toSam().at(-1)!;
+  const todoCardId = tgCalls.filter((c) => c.method === "sendMessage").at(-1)!.id;
+  await tgPress(todoCardId, buttonOf(todoCard.body, "Mark done").callback_data, SAM);
+  await until("the todo done", async () => (await db.from("todos").select("is_completed").eq("id", samTodo).single()).data!.is_completed);
+  await telegram.idle();
+  const todoDone = (await db.from("todos").select("is_completed").eq("id", samTodo).single()).data as Record<string, unknown>;
+  const holding = (await delegatesModule.listDelegates(ansUser))[0].holding;
+  tgText("what else is there?", SAM);
+  await until("Sam told how to answer", () => /^Reply to a card/.test(toSam().at(-1)!.body.text));
+  ok("an assistant pairs with their code, gets only what is handed to them, and what sends as the user comes back for one tap", () => {
+    assert.equal(handAnswer, "Handed to Sam Hart");
+    assert.ok(leftOut, "a handed line leaves the user's Brief");
+    assert.match(samCard.body.text, /^From Iris Vale/);
+    assert.ok(outs("answerCallbackQuery").some((c) => c.body.text === "Sent to Iris Vale for their yes"));
+    assert.equal(sent.length, sentBefore, "nothing sent by the assistant");
+    assert.ok(buttons(backToOwner).some((b) => /^Send/.test(b.text)), buttons(backToOwner).map((b) => b.text).join(", "));
+    assert.ok(backInBrief, "back in the user's Brief");
+    assert.ok(Object.values(todoDone).some(Boolean), JSON.stringify(todoDone));
+    assert.equal(holding, 0);
+  });
+  await delegatesModule.removeDelegate(ansUser, samId);
+}
+
 // Read on after a restart, never twice.
 const tgBefore = outs().length;
 telegram.listen();

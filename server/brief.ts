@@ -24,6 +24,7 @@ import { inQuietHours, notify, wallClock, minutes, type Hours } from "./notify.t
 import { allPrefs, displayName, namesOf, pick, stops } from "./profile.ts";
 import { statusOnly } from "./persona.ts";
 import { mattersOf, membersOfAll } from "./matters.ts";
+import { handedKeys } from "./delegates.ts";
 
 const HANDLED_MAX = 200;
 const ASKS_DAYS = 3;
@@ -338,6 +339,9 @@ export async function brief(userId: string, { all: every = false } = {}): Promis
   const waiting = owed.filter((f) => !chased.has(f.thread_id));
   waiting.sort((a, b) => Number(matters(b.recipient_email)) - Number(matters(a.recipient_email)));
 
+  // What an assistant holds is theirs until it comes back.
+  const handed = await handedKeys(userId);
+  for (const list of [all, toDo]) for (let i = list.length - 1; i >= 0; i--) if (handed.has(list[i].key)) list.splice(i, 1);
   all.sort((a, b) => a.rank - b.rank || (a.kind === "meeting" || a.kind === "todo" ? a.at.localeCompare(b.at) : b.at.localeCompare(a.at)));
   const length = every ? ALL_MAX : max.needs;
   const needs: NeedItem[] = [];

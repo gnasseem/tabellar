@@ -55,7 +55,8 @@ import { displayNameOf, isRule, keepRules, learnFromEdit, RECIPIENTS, setAvoid, 
 import { learnFromSent, startFirstRead } from "./firstRead.ts";
 import * as onboarding from "./onboarding.ts";
 import { approve, confirmMeeting, dismiss, undo, engineSettings, setMailState } from "./actions.ts";
-import { answer as answerLine, undoAnswer } from "./answers.ts";
+import { answer as answerLine, keepUndo, undoAnswer } from "./answers.ts";
+import * as delegates from "./delegates.ts";
 import { freeOn, type Hours } from "./scheduling.ts";
 import { wallIn } from "./rules.ts";
 import { answer, applyPref, feedback, namesOf, profileContext, reopen, setPref, type Feedback } from "./profile.ts";
@@ -669,6 +670,35 @@ export async function handleApi(req: Request, path: string): Promise<Response> {
         const done = await answerLine(userId, String(b.key ?? ""), String(b.pick ?? ""));
         if (done.replan) kickEngine();
         return json(done);
+      } catch (e) {
+        return json({ error: (e as Error).message }, (e as { status?: number }).status ?? 500);
+      }
+    }
+    // A line handed to an assistant (delegates.ts), with its undo.
+    if (path === "/briefing/hand" && req.method === "POST") {
+      const b = await req.json().catch(() => ({}));
+      try {
+        const done = await delegates.hand(userId, String(b.key ?? ""), String(b.to ?? ""));
+        return json({ said: done.said, undo: keepUndo(done.undo) });
+      } catch (e) {
+        return json({ error: (e as Error).message }, (e as { status?: number }).status ?? 500);
+      }
+    }
+    //   GET  /delegates                       the assistants, with the bot their code goes to
+    //   POST /delegates/add {name} | /code {id} | /remove {id}
+    if (path === "/delegates" && req.method === "GET") {
+      const { data: bot } = await db.from("telegram").select("bot, chat").eq("user_id", userId).maybeSingle();
+      return json({ delegates: await delegates.listDelegates(userId), bot: bot?.chat ? bot.bot : null });
+    }
+    if (path.startsWith("/delegates/") && req.method === "POST") {
+      const b = await req.json().catch(() => ({}));
+      const id = String(b.id ?? "");
+      try {
+        if (path === "/delegates/add") return json(await delegates.addDelegate(userId, String(b.name ?? "")));
+        if (path === "/delegates/code") await delegates.newDelegateCode(userId, id);
+        else if (path === "/delegates/remove") await delegates.removeDelegate(userId, id);
+        else return json({ error: "Not found" }, 404);
+        return json({ ok: true });
       } catch (e) {
         return json({ error: (e as Error).message }, (e as { status?: number }).status ?? 500);
       }

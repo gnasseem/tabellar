@@ -94,6 +94,14 @@ export async function answer(userId: string, key: string, pick: string, { progra
   }
 }
 
+// An undo for something done beside an answer (a line handed to an
+// assistant), taken back like one.
+export function keepUndo(run: () => Promise<unknown>, ms = UNDO_MS): string {
+  const id = randomUUID();
+  undos.set(id, { run, until: Date.now() + ms + 1000 });
+  return id;
+}
+
 // Takes an answer back. `said` when there is more to say than that.
 export async function undoAnswer(id: string): Promise<{ said?: string }> {
   const u = undos.get(id);

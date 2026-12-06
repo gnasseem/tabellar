@@ -22,8 +22,9 @@
 // sent as it is, never as markup, and links in it are not fetched.
 
 import { randomBytes, randomInt } from "node:crypto";
+import { delegateByChat, delegateByCode, delegatesOf, hand, handOut, markHanded, pairDelegate, type Delegate } from "./delegates.ts";
 import { MOST_SECONDS, transcribe, voiceWire } from "./voice.ts";
-import { answer, emailOfKey, forwardInWords, options, replyInWords, undoAnswer, type Options } from "./answers.ts";
+import { answer, emailOfKey, forwardInWords, keepUndo, options, replyInWords, undoAnswer, type Options } from "./answers.ts";
 import { askTabellar } from "./ask.ts";
 import { brief, briefSettings, type Brief, type NeedItem, type WaitingItem } from "./brief.ts";
 import { inLine } from "./choices.ts";
@@ -93,7 +94,7 @@ type Line = { key: string; who: string; text: string; about: string; email?: str
 // or two buttons each, More for the whole card. One line `short` is a card
 // that says who and what in two lines, with More to open it in place.
 type Message = { id: number; title: string; head: string; lines: Line[]; tail: string; show?: boolean; more?: { text: string; data: string }[]; prompt?: "reply" | "forward"; list?: boolean };
-type State = { user_id: string; bot: string; token_ref: string; chat: number | null; who: string | null; code: string | null; code_until: string | null; next: number; messages: Message[]; relay: boolean };
+type State = { user_id: string; bot: string; token_ref: string; chat: number | null; who: string | null; code: string | null; code_until: string | null; next: number; messages: Message[]; relay: boolean; delegate?: Delegate };
 
 const fail = (message: string, status = 400) => Object.assign(new Error(message), { status });
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
@@ -104,7 +105,23 @@ async function state(): Promise<State | null> {
   viaPlus = !!data?.relay && !!wire.plus;
   return data as State | null;
 }
-const keep = (s: State, patch: Partial<State>) => db.from("telegram").update(Object.assign(s, patch) && patch).eq("user_id", s.user_id);
+const keep = (s: State, patch: Partial<State>) =>
+  s.delegate ? db.from("delegates").update({ messages: Object.assign(s, patch).messages }).eq("id", s.delegate.id) : db.from("telegram").update(Object.assign(s, patch) && patch).eq("user_id", s.user_id);
+
+// An assistant's chat with the same bot, as a State of its own: its chat, its
+// messages, and `delegate` (delegates.ts). `who` stays the user's name.
+const seatOf = (s: State, d: Delegate): State => ({ ...s, chat: d.chat, messages: (d.messages ?? []) as Message[], delegate: d });
+async function fresh(s: State): Promise<State | null> {
+  const now = await state();
+  if (!now || !s.delegate) return now;
+  const d = (await delegatesOf(now.user_id)).find((x) => x.id === s.delegate!.id);
+  return d?.chat ? seatOf(now, d) : null;
+}
+// The assistants a line can be handed to, as buttons under the user's cards.
+async function handsOf(s: State): Promise<{ id: string; name: string }[]> {
+  return s.delegate ? [] : (await delegatesOf(s.user_id)).filter((d) => d.chat).slice(0, 2).map((d) => ({ id: d.id, name: d.name }));
+}
+const HANDABLE = /^(draft|act|meeting|todo|question|back|read|asks|wait):/;
 const pairing = (s: State) => !!s.code && String(s.code_until) > new Date().toISOString();
 
 // What happens to the stored messages happens one thing at a time.
@@ -283,6 +300,8 @@ export async function disconnect(userId: string): Promise<void> {
   stopListening();
   secrets.delete(s.token_ref);
   await db.from("telegram").delete().eq("user_id", userId);
+  // An assistant's chat was with this bot: they pair again with a new one.
+  await db.from("delegates").update({ chat: null, messages: [], handed: {} }).eq("user_id", userId);
   problem = refused = null;
 }
 
@@ -566,7 +585,7 @@ async function renderShort(userId: string, m: Omit<Message, "id">): Promise<Row>
 // The text with its entities and buttons. A line is as it stands now, so one
 // dealt with elsewhere says so. A message holds one line, a card: who in bold,
 // what they said, then the decision in italics and what would be sent.
-async function render(userId: string, m: Omit<Message, "id">, quote = QUOTE): Promise<Row> {
+async function render(userId: string, m: Omit<Message, "id">, quote = QUOTE, hands: { id: string; name: string }[] = []): Promise<Row> {
   if (m.list || m.lines.length > 1) return renderList(userId, m);
   if (m.lines[0]?.short) return renderShort(userId, m);
   let text = "";
@@ -646,6 +665,7 @@ async function render(userId: string, m: Omit<Message, "id">, quote = QUOTE): Pr
       extra(/^(draft|act):/.test(l.key) && o?.options.some((x) => x.sends !== undefined) ? "Rewrite" : "Reply", "say");
       extra("Forward", "fwd");
     }
+    if (o && !l.said && HANDABLE.test(l.key)) for (const h of hands) extra(clip(`Hand to ${h.name}`, 40), `hand:${h.id}`);
     keys.push(...rows(more));
     if (quick && !mine) keys.push([{ text: clip(quick.label, 40), url: quick.url }]);
   }
@@ -654,14 +674,14 @@ async function render(userId: string, m: Omit<Message, "id">, quote = QUOTE): Pr
   keys.push(...rows(files));
   if (link) keys.push([{ text: link.label, url: link.url }]);
   if (m.show) keys.push([{ text: "Show", callback_data: "brief" }]);
-  if (text.length > MOST && quote) return render(userId, m, quote > 120 ? 120 : 0);
+  if (text.length > MOST && quote) return render(userId, m, quote > 120 ? 120 : 0, hands);
   return { text: clip(text, MOST), entities: entities.filter((e) => e.offset + e.length < MOST), link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: keys } };
 }
 
 // One message, whatever it holds: a list is read at a glance, and a line's
 // More opens it on its own.
 async function post(s: State, m: Omit<Message, "id">, quiet = false): Promise<void> {
-  const sent = await call(s, "sendMessage", { chat_id: s.chat, ...(await render(s.user_id, m)), ...(quiet ? { disable_notification: true } : {}) });
+  const sent = await call(s, "sendMessage", { chat_id: s.chat, ...(await render(s.user_id, m, QUOTE, await handsOf(s))), ...(quiet ? { disable_notification: true } : {}) });
   refused = null;
   if (m.lines.length) await keep(s, { messages: [...s.messages, { ...m, id: sent.message_id }].slice(-KEPT) });
 }
@@ -672,7 +692,7 @@ const say = (s: State, text: string) => call(s, "sendMessage", { chat_id: s.chat
 async function redraw(s: State, has: (l: Line) => boolean): Promise<void> {
   for (const m of s.messages) {
     if (m.prompt || !m.lines.some(has)) continue;
-    await call(s, "editMessageText", { chat_id: s.chat, message_id: m.id, ...(await render(s.user_id, m)) }).catch((e) => {
+    await call(s, "editMessageText", { chat_id: s.chat, message_id: m.id, ...(await render(s.user_id, m, QUOTE, await handsOf(s))) }).catch((e) => {
       if (!/not modified/.test((e as Error).message)) console.error("[telegram] changing a message:", (e as Error).message);
     });
   }
@@ -951,6 +971,8 @@ async function pair(s: State, m: Row): Promise<void> {
 async function press(s: State, q: Row): Promise<void> {
   const data = String(q.data ?? "");
   const tell = (text = "") => call(s, "answerCallbackQuery", { callback_query_id: q.id, ...(text ? { text: clip(text, 190) } : {}) }).catch(() => {});
+  // An assistant answers the lines handed to them, and nothing else.
+  if (s.delegate && !/^\d+\|/.test(data)) return void (await tell("That is not for you to answer here."));
   if (data === "brief") return void (await tell(), await sendBrief(s));
   if (/^(invite|ignore):/.test(data)) return onInvite(s, q, tell);
   if (data === "news") return void (await tell(), await post(s, await newsMessage(s.user_id)));
@@ -971,6 +993,7 @@ async function press(s: State, q: Row): Promise<void> {
   if (what === "mail") return void (await tell(), await post(s, { title: "", head: "", lines: [{ ...line, mail: true, full: true, said: line.said, undo: null }], tail: "" }));
   if (what === "say" || what === "fwd") return void (await tell(), await askWords(s, line, what === "fwd" ? "forward" : "reply"));
   if (what.startsWith("file:")) return void (await sendAttachment(s, line, Number(what.slice(5)), q.message.message_id, tell));
+  if (what.startsWith("hand:")) return s.delegate ? void (await tell()) : handTo(s, line, what.slice(5), tell);
   // Telegram shows the button working until it is answered. An answer that
   // takes long (one that writes) lets go of it, and what was done is written
   // into the message; one that failed is said in the chat.
@@ -988,23 +1011,149 @@ async function press(s: State, q: Row): Promise<void> {
       const back = line.was ?? key;
       const waits = await options(s.user_id, back);
       set({ key: back, was: undefined, undo: null, queued: null, said: waits ? undefined : words });
+      if (s.delegate && waits) await markHanded(s.delegate, back, true);
     } else {
-      const done = await answer(s.user_id, key, what);
+      const done = await answer(s.user_id, key, what, { program: !!s.delegate });
       words = done.said;
       // Where one answer was not all, what follows takes the line's place.
       set({ undo: done.undo, queued: done.queued, ...(done.next ? { key: done.next, was: line.was ?? key } : { said: done.said }) });
       if (done.replan) kickEngine();
+      if (s.delegate) await answeredFor(s, key, done.next, done.said);
     }
   } catch (e) {
     words = (e as Error).message;
     failed = true;
     if (what === "undo") set({ undo: null });
+    // What sends as the user, invites or turns something on is theirs: it
+    // goes to them as one tap.
+    if (s.delegate && (e as { status?: number }).status === 403) {
+      words = await giveBack(s, line, what).catch((x) => (x as Error).message);
+      failed = false;
+      set({ said: words, undo: null });
+    }
   }
   clearTimeout(early);
   if (!lettingGo) await tell(words);
   else if (failed) await say(s, words).catch(() => {});
   await redraw(s, (l) => same.includes(l));
   await keep(s, { messages: s.messages });
+}
+
+// ── Assistants ──────────────────────────────────────────────────────────────
+
+// The user hands a line to an assistant (delegates.ts): it goes to their chat
+// and the user's line says so, with Undo.
+// It goes after this press's turn (toAssistant takes a turn of its own), and
+// the user's line says so when it is there.
+function handTo(s: State, line: Line, delegateId: string, tell: (text?: string) => Promise<unknown>): Promise<void> {
+  void hand(s.user_id, line.key, delegateId).then(
+    async (done) => {
+      const undo = keepUndo(done.undo);
+      await tell(done.said);
+      await inTurn(async () => {
+        const now = await state();
+        if (!now) return;
+        const same = now.messages.flatMap((m) => m.lines).filter((l) => l.key === line.key);
+        same.forEach((l) => Object.assign(l, { said: done.said, undo }));
+        await redraw(now, (l) => same.includes(l));
+        await keep(now, { messages: now.messages });
+      });
+    },
+    (e) => tell((e as Error).message),
+  );
+  return Promise.resolve();
+}
+
+// A line as the Brief has it now, for an assistant's chat.
+async function lineForKey(userId: string, key: string): Promise<Line | null> {
+  const me = await profileOf(userId);
+  const b = await brief(userId, { all: true });
+  const n = [...b.needs, ...b.todos].find((x) => x.key === key);
+  if (n) return lineOf(userId, n, timeZone(me), b.day, await summariesOf([n.email_id]));
+  const w = b.waiting.find((x) => x.key === key);
+  return w ? waitLine(w) : null;
+}
+
+async function toAssistant(d: Delegate, key: string): Promise<void> {
+  const s = await state();
+  if (!s?.chat || !d.chat) throw fail("Telegram is not connected here.");
+  const line = await lineForKey(s.user_id, key);
+  if (!line) throw fail("That no longer waits.", 409);
+  await inTurn(async () => post(seatOf((await state())!, { ...d, messages: (await delegatesOf(s.user_id)).find((x) => x.id === d.id)?.messages ?? [] }), { title: `From ${s.who ?? "them"}`, head: "", lines: [{ ...line, short: false, full: true }], tail: "" }));
+}
+
+// Taken back by the user: the assistant's card says so and answers nothing.
+async function fromAssistant(d: Delegate, key: string): Promise<void> {
+  await inTurn(async () => {
+    const s = await state();
+    const now = s && (await delegatesOf(s.user_id)).find((x) => x.id === d.id);
+    if (!s || !now?.chat) return;
+    const seat = seatOf(s, now);
+    const same = seat.messages.flatMap((m) => m.lines).filter((l) => l.key === key && !l.said);
+    same.forEach((l) => Object.assign(l, { said: `${s.who ?? "They"} took this back`, undo: null }));
+    await redraw(seat, (l) => same.includes(l));
+    await keep(seat, { messages: seat.messages });
+  });
+}
+
+// An assistant answered a line: it is no longer in their hands (or what
+// follows is), and the user's own cards of it say who did what.
+async function answeredFor(seat: State, key: string, next: string | null, said: string): Promise<void> {
+  const d = seat.delegate!;
+  await markHanded(d, key, false);
+  if (next) await markHanded(d, next, true);
+  if (next) return;
+  // In the press's turn already.
+  const owner = await state();
+  if (!owner?.chat) return;
+  const same = owner.messages.flatMap((m) => m.lines).filter((l) => l.key === key);
+  same.forEach((l) => Object.assign(l, { said: `${d.name}: ${said}`, undo: null }));
+  await redraw(owner, (l) => same.includes(l));
+  await keep(owner, { messages: owner.messages });
+}
+
+// What only the user may answer, from an assistant: the line comes to the
+// user with what the assistant chose, to be done in one tap.
+async function giveBack(seat: State, line: Line, pick: string): Promise<string> {
+  const d = seat.delegate!;
+  const o = await options(seat.user_id, line.key);
+  const label = o?.options.find((x) => x.pick === pick)?.label;
+  const chose = label ? spoken(line.key, label) : "";
+  await markHanded(d, line.key, false);
+  // In the press's turn already.
+  const owner = await state();
+  if (!owner?.chat) throw fail("Telegram is not connected here.");
+  await post(owner, { title: chose ? `${d.name} says: ${chose}` : `${d.name} passed this back`, head: "", lines: [{ key: line.key, who: line.who, text: line.text, about: line.about, email: line.email, full: true }], tail: "" });
+  return `Sent to ${seat.who ?? "them"} for their yes`;
+}
+
+const DELEGATE_HELP = (owner: string) =>
+  `This is ${owner}'s Tabellar. What ${owner} hands you comes here with its email. Answer it with the buttons, or reply to the card in your own words (a voice note works too) and Tabellar writes it in ${owner}'s style. Anything that sends as ${owner} goes to them for one tap first.`;
+
+// A message in a chat that is not the user's: an assistant's, or a code that
+// makes one.
+async function fromOther(s: State, m: Row): Promise<void> {
+  const d = await delegateByChat(m.chat.id);
+  const owner = s.who ?? "the owner";
+  if (!d || d.user_id !== s.user_id) {
+    const code = String(m.text ?? "").replace(/^\/start\s*/, "").replace(/[\s-]/g, "").toUpperCase();
+    const wants = await delegateByCode(code);
+    if (!wants || wants.user_id !== s.user_id) return;
+    await pairDelegate(wants, m.chat.id);
+    await call(s, "sendMessage", { chat_id: m.chat.id, text: DELEGATE_HELP(owner), link_preview_options: { is_disabled: true } });
+    await call(s, "sendMessage", { chat_id: s.chat, text: `${wants.name} is your assistant now. Hand them a line with its Hand to ${wants.name} button.`, disable_notification: true }).catch(() => {});
+    return;
+  }
+  const seat = seatOf(s, d);
+  if (m.forward_origin || m.forward_date || m.via_bot) return void (await say(seat, "Forwarded messages are not read here."));
+  const voice = (m.voice ?? m.audio) as Row | undefined;
+  if (voice) {
+    asking = asking.then(() => heard(seat, m, voice)).catch((e) => console.error("[telegram] voice:", (e as Error).message));
+    return;
+  }
+  const text = String(m.text ?? "").trim();
+  if (!text || text.startsWith("/")) return void (await say(seat, DELEGATE_HELP(owner)));
+  asking = asking.then(() => wordsFrom(seat, m, text)).catch((e) => console.error("[telegram] assistant:", (e as Error).message));
 }
 
 async function sendBrief(s: State): Promise<void> {
@@ -1015,11 +1164,15 @@ async function onUpdate(u: Row): Promise<void> {
   const s = await state();
   if (!s) return;
   const q = u.callback_query as Row | undefined;
-  if (q) return s.chat && q.from?.id === s.chat && q.message?.chat?.id === s.chat ? press(s, q) : undefined;
+  if (q) {
+    if (s.chat && q.from?.id === s.chat && q.message?.chat?.id === s.chat) return press(s, q);
+    const d = q.from?.id && q.message?.chat?.id === q.from.id ? await delegateByChat(q.from.id) : null;
+    return d && d.user_id === s.user_id ? press(seatOf(s, d), q) : undefined;
+  }
   const m = u.message as Row | undefined;
   if (!m || m.chat?.type !== "private" || m.from?.id !== m.chat.id) return;
   if (!s.chat) return pair(s, m);
-  if (m.chat.id !== s.chat) return;
+  if (m.chat.id !== s.chat) return fromOther(s, m);
   // Someone else's words are not the user's: what they ask for is not done.
   if (m.forward_origin || m.forward_date || m.via_bot) return void (await say(s, "Forwarded messages are not read here. Write it yourself."));
   const voice = (m.voice ?? m.audio) as Row | undefined;
@@ -1047,10 +1200,12 @@ async function onUpdate(u: Row): Promise<void> {
 }
 
 // A reply to a message about an email is what to answer it; anything else is Ask.
-function wordsFrom(s: State, m: Row, text: string): Promise<void> {
+async function wordsFrom(s: State, m: Row, text: string): Promise<void> {
   const to = (m.reply_to_message as Row | undefined)?.message_id;
   const held = to ? s.messages.find((x) => x.id === to) : null;
-  return held ? answerIn(held, text) : askFor(text);
+  if (held) return answerIn(held, text, s);
+  if (s.delegate) return void (await say(s, "Reply to a card to answer it."));
+  return askFor(text);
 }
 
 // A voice note: fetched from Telegram, turned into text (voice.ts), said back
@@ -1074,7 +1229,7 @@ async function heard(s: State, m: Row, voice: Row): Promise<void> {
     clearInterval(timer);
   }
   await call(s, "sendMessage", { chat_id: s.chat, text: `Heard: “${clip(text, 3_900)}”`, reply_parameters: { message_id: m.message_id, allow_sending_without_reply: true }, link_preview_options: { is_disabled: true } }).catch(() => {});
-  await wordsFrom((await state()) ?? s, m, text);
+  await wordsFrom((await fresh(s)) ?? s, m, text);
 }
 
 // Words under a card that are a question to Tabellar, not what to reply:
@@ -1096,15 +1251,15 @@ async function aboutMail(userId: string, id: string): Promise<string> {
 }
 
 // The user's words to an email, written as a reply that waits for their yes.
-async function answerIn(held: Message, words: string): Promise<void> {
-  const s = await state();
+async function answerIn(held: Message, words: string, seat?: State): Promise<void> {
+  const s = seat ? await fresh(seat) : await state();
   if (!s?.chat) return;
   const emails = [...new Set((await Promise.all(held.lines.map((l) => emailOfKey(s.user_id, l.was ?? l.key)))).filter((x): x is string => !!x))];
-  if (!emails.length) return askFor(words);
+  if (!emails.length) return s.delegate ? void (await say(s, "Reply to a card about an email.")) : askFor(words);
   if (emails.length > 1) return void (await say(s, "That message is about several emails. Press Reply under the one to answer."));
   // Under a card (not after Reply), a question is for Tabellar, about the
   // email, and "forward this to Sam" hands it on.
-  if (!held.prompt && QUESTION.test(words)) return askFor(words, await aboutMail(s.user_id, emails[0]));
+  if (!held.prompt && QUESTION.test(words)) return s.delegate ? void (await say(s, `Read email shows all of it. Anything else, ask ${s.who ?? "them"}.`)) : askFor(words, await aboutMail(s.user_id, emails[0]));
   const handOn = !held.prompt && words.match(HAND_ON);
   if (handOn) held = { ...held, prompt: "forward" };
   if (handOn) words = words.slice(handOn[0].length);
@@ -1115,7 +1270,8 @@ async function answerIn(held: Message, words: string): Promise<void> {
     const line = held.lines.length === 1 ? held.lines[0] : null;
     if (held.prompt === "forward") {
       const key = await forwardInWords(s.user_id, emails[0], words);
-      return void (await inTurn(async () => post((await state())!, { title: "Your forward", head: "", lines: [{ key, who: "", text: "", about: "", full: true, email: emails[0] }], tail: "" })));
+      if (s.delegate) await markHanded(s.delegate, key, true);
+      return void (await inTurn(async () => post((await fresh(s))!, { title: "Your forward", head: "", lines: [{ key, who: "", text: "", about: "", full: true, email: emails[0] }], tail: "" })));
     }
     // Words to a draft change that draft: it is written again from them, and
     // the old one goes once the new one is there.
@@ -1126,13 +1282,17 @@ async function answerIn(held: Message, words: string): Promise<void> {
     const handsOn = was && line ? (line.key.startsWith("draft:") ? (await db.from("draft_emails").select("forward").eq("id", id0).maybeSingle()).data?.forward : ((await db.from("action_log").select("detail").eq("id", id0).maybeSingle()).data?.detail as Row | null)?.forward) : null;
     const instead = `(This replaces a draft that said: "${clip(inLine(was), 1_500)}". Keep what still fits.)`;
     const key = handsOn ? await forwardInWords(s.user_id, emails[0], `${old!.to} ${words}\n${instead}`) : await replyInWords(s.user_id, emails[0], was ? `${words}\n${instead}` : words);
+    if (s.delegate) {
+      await markHanded(s.delegate, key, true);
+      if (was && line) await markHanded(s.delegate, line.key, false);
+    }
     if (was && line) {
       const id = line.key.slice(line.key.indexOf(":") + 1);
       await (line.key.startsWith("draft:") ? discardDrafts(s.user_id, [id]) : dismiss(s.user_id, id)).catch((e) => console.error("[telegram] the old draft:", (e as Error).message));
     }
     const who = line?.who.replace(/^Waiting on /, "") ?? "";
     await inTurn(async () => {
-      const now = (await state())!;
+      const now = (await fresh(s))!;
       if (was && line) {
         const same = now.messages.flatMap((m) => m.lines).filter((l) => l.key === line.key);
         same.forEach((l) => Object.assign(l, { said: "Rewritten, the new draft is below", undo: null }));
@@ -1362,6 +1522,8 @@ export function listen(): void {
 
 export function startTelegram(): () => void {
   if (!CHANNELS.includes(channel)) CHANNELS.push(channel);
+  handOut.to = toAssistant;
+  handOut.back = fromAssistant;
   changes.on("change", onChange);
   listen();
   return () => {

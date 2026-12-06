@@ -44,6 +44,8 @@ type CalEvent = { id: string; title: string; start: string; end: string; allDay:
 
 const DAY = 86_400_000;
 // Answers that throw something away are never the one primary button.
+// The lines an assistant can take (server/delegates.ts).
+const HANDABLE = /^(draft|act|meeting|todo|question|back|read|asks|wait):/;
 const LETS_GO = /^(discard|dismiss|drop|delete|not now|no\b.*|done|tomorrow|cancel)$/i;
 const LAND_MS = 300;
 const LATER = "tabellar:persona-later";
@@ -139,6 +141,11 @@ export default function BriefingView() {
   // Lines just answered, until the server's list says the same.
   const [gone, setGone] = useState<Set<string>>(new Set());
   const busy = useRef(new Set<string>());
+  // Assistants paired in Telegram, who a line can be handed to.
+  const [helpers, setHelpers] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => {
+    (api("/delegates") as Promise<{ delegates: { id: string; name: string; paired: boolean }[] }>).then((r) => setHelpers(r.delegates.filter((d) => d.paired))).catch(() => {});
+  }, []);
   const listRef = useRef<HTMLDivElement>(null);
   const [reading, setReading] = useState<string | null>(null);
   const upNext = useUpNext(events);
@@ -246,6 +253,30 @@ export default function BriefingView() {
     }
   };
 
+  const handTo = async (line: Line, to: { id: string; name: string }) => {
+    if (busy.current.has(line.key)) return;
+    busy.current.add(line.key);
+    setGone((g) => new Set(g).add(line.key));
+    try {
+      const done = (await api("/briefing/hand", { key: line.key, to: to.id })) as { said: string; undo: string };
+      addToast("success", done.said, {
+        action: {
+          label: "Undo",
+          onClick: async () => {
+            await api("/briefing/undo", { id: done.undo }).catch((e) => addToast("error", (e as Error).message));
+            await refresh();
+          },
+        },
+      });
+    } catch (e) {
+      addToast("error", (e as Error).message);
+    } finally {
+      await refresh();
+      busy.current.delete(line.key);
+      setGone((g) => new Set([...g].filter((k) => k !== line.key)));
+    }
+  };
+
   const open = (line: Line) => {
     if (line.kind === "forward") return (setViewCache("replies:focus", line.id), setView("replies"));
     if (line.email_id) setReading(line.email_id);
@@ -302,6 +333,12 @@ export default function BriefingView() {
           Open email
         </button>
       )}
+      {HANDABLE.test(n.key) &&
+        helpers.slice(0, 2).map((h) => (
+          <button key={h.id} className="btn btn-plain btn-sm text-ink3" onClick={(e) => (e.stopPropagation(), void handTo(n, h))}>
+            Hand to {h.name}
+          </button>
+        ))}
     </div>
   );
 
