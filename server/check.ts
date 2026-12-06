@@ -424,6 +424,31 @@ ok("when the model holds, the reply becomes a draft", () => {
   assert.ok(held.log.some((r) => r.kind === "draft"));
 });
 
+// Below Autopilot, someone whose drafts went out as written and who the user
+// let Tabellar answer on its own.
+drafter.draft = async () => ({ text: "Hi Ann,\n\nYes, Thursday works. See you then.\n\nBest", from: [] });
+await db.from("profiles").update({ autonomy_level: "assist" }).eq("id", userId);
+const notTrusted = await incoming("ann@example.org");
+await (await import("./profile.ts")).setPref(userId, "sender", "ann@example.org", "autosend", "user");
+const trustedReply = await incoming("ann@example.org");
+await fallDue(trustedReply.row.id);
+const sentBeforeTrust = sent.length;
+await sendDueEmails();
+const sentTrusted = sent.length - sentBeforeTrust;
+const untrusted = await incoming("ann@example.org");
+await db.from("preferences").delete().eq("user_id", userId).eq("value", "autosend");
+await fallDue(untrusted.row.id);
+await sendDueEmails();
+const sentAfterTakingBack = sent.length - sentBeforeTrust;
+await db.from("profiles").update({ autonomy_level: "autopilot" }).eq("id", userId);
+ok("at Assist, replies go on their own only to someone the user said may get them, and stop when that is taken back", () => {
+  assert.equal(notTrusted.row, null);
+  assert.ok(notTrusted.log.some((r) => r.kind === "draft"));
+  assert.equal(trustedReply.row?.source, "autopilot");
+  assert.equal(sentTrusted, 1);
+  assert.equal(sentAfterTakingBack, 1, "taken back before it was due, it is not sent");
+});
+
 // ── Sending without a network, and after a crash ────────────────────────────
 console.log("Outbox");
 const { closeInterrupted } = await import("./outbox.ts");
@@ -2666,6 +2691,30 @@ await answers.undoAnswer(raised.undo!);
 const at2 = (await db.from("profiles").select("autonomy_level, proof").eq("id", proofUser).single()).data;
 await db.from("action_log").update({ created_at: hoursAgo(24) }).eq("user_id", proofUser);
 const tooSoon = (await penBrief(proofUser)).proof;
+// The same, by person: Ann's drafts went out as written.
+const trustUser = randomUUID();
+await db.from("profiles").insert({ id: trustUser, email: "lee@lumen.example", display_name: "Lee", autonomy_level: "assist", notification_level: "none" });
+const { data: trustAccount } = await db.from("accounts").insert({ user_id: trustUser, provider: "fake", address: "lee@lumen.example", token_ref: "check:none", is_default: true }).select("id").single();
+await db.from("contacts").insert({ user_id: trustUser, email: "ann@client.example", name: "Ann Lee" });
+for (let i = 0; i < 4; i++) {
+  const { data: m } = await db.from("emails").insert({ user_id: trustUser, gmail_id: `tr-${i}`, thread_id: `tr-${i}`, account_id: trustAccount!.id, sender_email: "ann@client.example", label_ids: ["INBOX"], received_at: hoursAgo(220) }).select("id").single();
+  await db.from("action_log").insert({ user_id: trustUser, kind: "draft", status: "done", source: "engine", email_id: m!.id, summary: "Draft", detail: { body: openText, draftId: randomUUID(), to: ["ann@client.example"] }, created_at: hoursAgo(200 - i) });
+  await db.from("emails").insert({ user_id: trustUser, gmail_id: `tr-s${i}`, thread_id: `tr-${i}`, account_id: trustAccount!.id, label_ids: ["SENT"], body_text: choices.choose(openText, [0]), received_at: hoursAgo(180 - i) });
+}
+const trustLine = (await penBrief(trustUser)).proof;
+const trustOptions = (await answers.options(trustUser, "proof:"))!;
+const trusting = await answers.answer(trustUser, "proof:", trustOptions.options[0].pick);
+const { data: trustPrefs } = await db.from("preferences").select("subject, value").eq("user_id", trustUser);
+const trustLevel = (await db.from("profiles").select("autonomy_level").eq("id", trustUser).single()).data!.autonomy_level;
+await answers.undoAnswer(trusting.undo!);
+const { count: trustAfterUndo } = await db.from("preferences").select("id", { count: "exact", head: true }).eq("user_id", trustUser).eq("value", "autosend");
+ok("drafts sent unchanged to one person offer to let replies to them alone go on their own", () => {
+  assert.equal(trustLine?.text, "Your last 4 drafts to Ann Lee went out unchanged 4 times. Let Tabellar send to them on its own?");
+  assert.deepEqual(trustOptions.options.map((o) => o.label), ["Send to them on its own", "Autopilot for people I know", "No"]);
+  assert.deepEqual(trustPrefs, [{ subject: "ann@client.example", value: "autosend" }]);
+  assert.equal(trustLevel, "assist", "the level stays as it was");
+  assert.equal(trustAfterUndo, 0);
+});
 ok("drafts sent unchanged are counted, shown after a week, once, and raise the level only when asked", () => {
   assert.deepEqual([keptCount.decided, keptCount.unchanged], [7, 5]);
   assert.equal(shown1?.text, "5 of 7 drafts were sent unchanged. Let replies to people you know go out on their own?");

@@ -23,7 +23,7 @@ import { answered, unanswer, type AutomationAnswer } from "./automations.ts";
 import { kindsOf, personaLines, personaOf } from "./persona.ts";
 
 export const KINDS = ["fact", "rule", "writing", "sender", "domain", "topic"] as const;
-export const VALUES = ["vip", "normal", "quiet", "ignore", "never_todo", "never_meeting", "never_draft", "never_followup", "not_newsletter"] as const;
+export const VALUES = ["vip", "normal", "quiet", "ignore", "never_todo", "never_meeting", "never_draft", "never_followup", "not_newsletter", "autosend"] as const;
 
 // What each value stops. quiet: nothing is made from their mail and it never
 // notifies. ignore: the same, and the briefing leaves it out too.
@@ -51,6 +51,7 @@ const DESCRIBE: Record<string, string> = {
   never_draft: "never draft replies to them",
   never_followup: "never suggest following up with them",
   not_newsletter: "not a newsletter",
+  autosend: "replies to them may go out on their own",
 };
 
 // Two facts have a fixed start, so About you can show and edit them as fields.

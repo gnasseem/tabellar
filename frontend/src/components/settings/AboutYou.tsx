@@ -40,6 +40,7 @@ const VALUE_LABEL: Record<string, string> = {
   never_draft: "No drafts",
   never_followup: "No follow-ups",
   not_newsletter: "Not a newsletter",
+  autosend: "Replies go on their own",
 };
 const VALUES = Object.keys(VALUE_LABEL);
 const SOURCE_LABEL: Record<string, string> = { asked: "You answered", learned: "Learned", user: "You set", onboarding: "First run", ask: "You told Ask" };

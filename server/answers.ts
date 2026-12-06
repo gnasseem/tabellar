@@ -18,13 +18,13 @@ import { db } from "./db.ts";
 import { act, approve, confirmMeeting, dismiss, engineSettings, setMailState, unapprove, undo as undoAction } from "./actions.ts";
 import { archivedByHand, listAutomations, remove as removeAutomation, setEnabled } from "./automations.ts";
 import { choicesOf, choose } from "./choices.ts";
-import { discardDrafts, putInDrafts, queueDraft, textToHtml, UNDO_SEND_MS, unqueue, unsendable } from "./drafts.ts";
+import { discardDrafts, putInDrafts, queueDraft, textToHtml, trustable, UNDO_SEND_MS, unqueue, unsendable } from "./drafts.ts";
 import { followupList } from "./followups.ts";
 import { localToUtc } from "./ai.ts";
 import { modelConfigured } from "./llm.ts";
 import { htmlToText } from "./mime.ts";
 import { wallClock, type Hours } from "./notify.ts";
-import { answer as answerQuestion, feedback, type Option as QuestionOption } from "./profile.ts";
+import { answer as answerQuestion, feedback, setPref, type Option as QuestionOption } from "./profile.ts";
 import { reversible } from "./reversible.ts";
 import { draftReply, writeTo, type EmailRow } from "./replies.ts";
 import { snooze } from "./snooze.ts";
@@ -527,15 +527,24 @@ async function automation(userId: string, id: string): Promise<Line | null> {
 async function proof(userId: string): Promise<Line | null> {
   const { data: me } = await db.from("profiles").select("autonomy_level, autopilot_known_only, proof").eq("id", userId).maybeSingle();
   if (!me || me.proof === "done") return null;
-  const set = async (words: string, patch: Row): Promise<Done> => {
+  const { people } = await trustable(userId);
+  const set = async (words: string, patch: Row, trust: string[] = []): Promise<Done> => {
     await db.from("profiles").update({ ...patch, proof: "done" }).eq("id", userId);
-    return { said: words, undo: () => Promise.resolve(db.from("profiles").update({ autonomy_level: me.autonomy_level, autopilot_known_only: me.autopilot_known_only, proof: me.proof }).eq("id", userId)) };
+    for (const a of trust) await setPref(userId, "sender", a, "autosend", "user", "Their drafts went out as written");
+    return {
+      said: words,
+      undo: async () => {
+        await db.from("profiles").update({ autonomy_level: me.autonomy_level, autopilot_known_only: me.autopilot_known_only, proof: me.proof }).eq("id", userId);
+        if (trust.length) await db.from("preferences").delete().eq("user_id", userId).eq("kind", "sender").eq("value", "autosend").in("subject", trust);
+      },
+    };
   };
   return {
     to: "",
     shows: "",
-    stamp: me.autonomy_level,
+    stamp: `${me.autonomy_level} ${people.join(",")}`,
     choices: [
+      ...(people.length ? [{ label: people.length === 1 ? "Send to them on its own" : "Send to these people on its own", own: true, run: () => set(`Replies to ${people.length === 1 ? "them" : `these ${people.length} people`} go out on their own`, {}, people) }] : []),
       { label: "Autopilot for people I know", own: true, run: () => set("Autopilot is on, for people you know", { autonomy_level: "autopilot", autopilot_known_only: true }) },
       { label: "No", run: () => set("Left as it is", {}) },
     ],

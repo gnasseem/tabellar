@@ -221,9 +221,9 @@ export const planNew = serial(async (userId: string): Promise<void> => {
     // Labels count one by one: an email carries its sort and the user's own.
     const labelled = new Set((before ?? []).filter((r) => r.kind === "label").map((r) => String((r.detail as { label?: string } | null)?.label ?? "")));
     let waiting = false;
-    const run = async (p: Planned, send?: AutoSend) => {
+    const run = async (p: Planned, send?: AutoSend, level?: string) => {
       if (p.kind === "label" ? labelled.has(String(p.detail?.label ?? "")) : already.has(p.kind)) return "refused";
-      const r = await act(userId, p, { ...settings, source: "engine", suspicious, todayCount: today[p.kind] ?? 0, cycleCount, send, sendCap });
+      const r = await act(userId, p, { ...settings, ...(level ? { level } : {}), source: "engine", suspicious, todayCount: today[p.kind] ?? 0, cycleCount, send, sendCap });
       // A proposal, a drafted reply or a meeting to confirm waits on the user.
       if (r === "proposed" || (r === "done" && (p.kind === "draft" || p.kind === "meeting"))) waiting = true;
       if (r === "done" || r === "proposed") {
@@ -316,12 +316,16 @@ export const planNew = serial(async (userId: string): Promise<void> => {
       const fromAddress = account ? replyFrom(account, email) : null;
       const base: Planned = { kind: "draft", emailId: email.id, summary: `Draft a reply to ${from}`, detail: { to: [replyTo], subject, accountId: email.account_id, from: fromAddress } };
       const autoSend: AutoSend = { to: [replyTo], threadId: email.thread_id, writer: replyTo };
-      const sendCtx = { ...settings, source: "engine" as const, suspicious, todayCount: today.send ?? 0, cycleCount, send: autoSend, sendCap };
-      const asker = settings.level === "autopilot" ? accountOf(email.account_id) : null;
+      // Someone whose drafts the user sent as written, and said Tabellar may
+      // answer on its own: Autopilot's send for them alone, at Suggest or Assist.
+      const trusted = (settings.level === "suggest" || settings.level === "assist") && prefs.some((p) => p.kind === "sender" && p.value === "autosend");
+      const sendLevel = trusted ? "autopilot" : settings.level;
+      const sendCtx = { ...settings, level: sendLevel, source: "engine" as const, suspicious, todayCount: today.send ?? 0, cycleCount, send: autoSend, sendCap };
+      const asker = sendLevel === "autopilot" ? accountOf(email.account_id) : null;
       const trySend =
-        settings.level === "autopilot" &&
+        sendLevel === "autopilot" &&
         decide({ kind: "send", ...sendCtx }).verdict === "do" &&
-        (!profile?.autopilot_known_only || (await wroteTo(userId, replyTo, asker)));
+        (trusted || !profile?.autopilot_known_only || (await wroteTo(userId, replyTo, asker)));
       // Ask before paying for the model call; a refusal is logged by act().
       const pre = decide({ kind: "draft", ...settings, source: "engine", suspicious, todayCount: today.draft ?? 0, cycleCount });
       // A draft for this email is there, or the user is at one in the thread.
@@ -356,6 +360,7 @@ export const planNew = serial(async (userId: string): Promise<void> => {
                 detail: { to: [replyTo], subject, body, threadId: email.thread_id, accountId: email.account_id, from: fromAddress, inReplyTo, delayMinutes },
               },
               autoSend,
+              sendLevel,
             );
             replying = r === "done";
           }

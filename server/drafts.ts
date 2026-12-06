@@ -276,7 +276,8 @@ export async function unqueue(userId: string, ids: string[]): Promise<string[]> 
 // What became of the drafts Tabellar wrote in the last 30 days: how many the
 // user decided on, and how many of those went out word for word.
 const KEPT_MS = 30 * 24 * 3600_000;
-export async function draftsKept(userId: string): Promise<{ first: string | null; decided: number; unchanged: number }> {
+export type Kept = { first: string | null; decided: number; unchanged: number; people: { address: string; decided: number; unchanged: number }[] };
+export async function draftsKept(userId: string): Promise<Kept> {
   const since = new Date(Date.now() - KEPT_MS).toISOString();
   const [{ data: log }, { data: signed }, { data: sentRows }, { data: here }, { data: going }] = await Promise.all([
     db.from("action_log").select("id, status, reason, detail, created_at, emails!inner(thread_id)").eq("user_id", userId).eq("kind", "draft").eq("source", "engine").in("status", ["done", "dismissed", "undone"]).gte("created_at", since).order("created_at", { ascending: true }),
@@ -293,6 +294,15 @@ export async function draftsKept(userId: string): Promise<{ first: string | null
   const all = ((log ?? []) as Record<string, any>[]).filter((r) => !r.detail?.forward && r.emails?.thread_id);
   let decided = 0;
   let unchanged = 0;
+  const people = new Map<string, { address: string; decided: number; unchanged: number }>();
+  const count = (r: Record<string, any>, kept: boolean) => {
+    const address = String(r.detail?.to?.[0] ?? "").toLowerCase();
+    if (!address) return;
+    const p = people.get(address) ?? { address, decided: 0, unchanged: 0 };
+    p.decided++;
+    if (kept) p.unchanged++;
+    people.set(address, p);
+  };
   for (const r of all) {
     const thread = r.emails.thread_id;
     const next = all.find((x) => x.emails.thread_id === thread && x.created_at > r.created_at);
@@ -301,14 +311,29 @@ export async function draftsKept(userId: string): Promise<{ first: string | null
       // Not looked at yet, replaced by a newer one, or taken back by a rule or by time.
       if (next || notTheUser.has(String(r.reason)) || waiting.has(String(r.detail.draftId ?? "")) || leaving.has(thread)) continue;
       decided++;
+      count(r, false);
       continue;
     }
     decided++;
     const open = choicesOf(String(r.detail.body ?? ""));
     const texts = open.reduce<(number | undefined)[][]>((sets, c) => sets.flatMap((set) => c.map((_, i) => [...set, i])), [[]]).map((set) => said(choose(String(r.detail.body ?? ""), set)));
-    if (texts.some((t) => endings.some((end) => said(String(sent.body_text ?? "")) === `${t} ${end}`.trim()))) unchanged++;
+    const kept = texts.some((t) => endings.some((end) => said(String(sent.body_text ?? "")) === `${t} ${end}`.trim()));
+    if (kept) unchanged++;
+    count(r, kept);
   }
-  return { first: all.length ? String(all[0].created_at) : null, decided, unchanged };
+  return { first: all.length ? String(all[0].created_at) : null, decided, unchanged, people: [...people.values()] };
+}
+
+// The people whose drafts went out as Tabellar wrote them: three at least,
+// four in five unchanged, and replies to them not yet let go on their own.
+const TRUST_FROM = 3;
+const TRUST_SHARE = 0.8;
+export async function trustable(userId: string, kept?: Kept): Promise<{ kept: Kept; people: string[] }> {
+  const k = kept ?? (await draftsKept(userId));
+  const { data } = await db.from("preferences").select("subject").eq("user_id", userId).eq("kind", "sender").eq("value", "autosend");
+  const already = new Set((data ?? []).map((p) => String(p.subject)));
+  const people = k.people.filter((p) => p.unchanged >= TRUST_FROM && p.unchanged >= p.decided * TRUST_SHARE && !already.has(p.address)).map((p) => p.address);
+  return { kept: k, people };
 }
 
 // What the user sent in place of a draft Tabellar wrote teaches how they write.

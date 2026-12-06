@@ -18,6 +18,7 @@ import { messageIdOf, withForward } from "./forward.ts";
 import { htmlToText } from "./mime.ts";
 import { addressesIn } from "./senders.ts";
 import { answered } from "./snooze.ts";
+import { prefsFor } from "./profile.ts";
 import { sinceWoke, waitsForMail } from "./awake.ts";
 
 type Row = Record<string, any>;
@@ -50,11 +51,15 @@ export async function closeInterrupted(): Promise<void> {
 async function autopilotRefusal(row: Row): Promise<string | null> {
   const { level, paused } = await engineSettings(row.user_id);
   if (paused) return "Tabellar was paused before it was sent";
-  if (level !== "autopilot") return "Autopilot was turned off before it was sent";
   if (Date.now() - new Date(row.send_at).getTime() > TOO_LATE_MS) return "Tabellar was away when it was due";
   if (!row.email_id) return "The email it answered is no longer in Tabellar";
   const { data: email } = await db.from("emails").select("sender_email, reply_to_email, thread_id, received_at").eq("id", row.email_id).maybeSingle();
   if (!email) return "The email it answered is no longer in Tabellar";
+  // Below Autopilot, only to someone replies may still go to on their own.
+  if (level !== "autopilot") {
+    const trusted = (level === "suggest" || level === "assist") && (await prefsFor(row.user_id, String(email.sender_email ?? ""))).some((p) => p.kind === "sender" && p.value === "autosend");
+    if (!trusted || row.forward) return "Autopilot was turned off before it was sent";
+  }
   if (row.forward) return handOnRefusal(row);
   if (email.thread_id !== row.thread_id) return "The reply is not in the thread of the email it answers";
   // Answered by hand inside the window, here or from another device.

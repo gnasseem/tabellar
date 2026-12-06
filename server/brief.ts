@@ -17,7 +17,7 @@
 import { db } from "./db.ts";
 import type { Away } from "./awake.ts";
 import { options, type Options } from "./answers.ts";
-import { draftsKept } from "./drafts.ts";
+import { trustable } from "./drafts.ts";
 import { normalizeLevel } from "./policy.ts";
 import { followupList } from "./followups.ts";
 import { inQuietHours, notify, wallClock, minutes, type Hours } from "./notify.ts";
@@ -484,10 +484,23 @@ const PROOF_SHARE = 0.7;
 async function proofLine(userId: string, profile: Row | null, day: string): Promise<NeedItem | null> {
   const level = normalizeLevel(profile?.autonomy_level);
   if ((level !== "suggest" && level !== "assist") || (profile?.proof && profile.proof !== day)) return null;
-  const k = await draftsKept(userId);
-  if (!k.first || Date.now() - new Date(k.first).getTime() < PROOF_DAYS * DAY || k.decided < PROOF_FROM || k.unchanged < k.decided * PROOF_SHARE) return null;
+  const { kept: k, people } = await trustable(userId);
+  if (!k.first || Date.now() - new Date(k.first).getTime() < PROOF_DAYS * DAY) return null;
+  const everyone = k.decided >= PROOF_FROM && k.unchanged >= k.decided * PROOF_SHARE;
+  if (!everyone && !people.length) return null;
   const o = await options(userId, "proof:");
-  return o && { key: "proof:", kind: "proof", who: "Tabellar", text: `${k.unchanged} of ${k.decided} drafts were sent unchanged. Let replies to people you know go out on their own?`, about: "", subject: "", email_id: null, id: "", ...o };
+  if (!o) return null;
+  // The people by name: replies to them alone may go out on their own.
+  let text = `${k.unchanged} of ${k.decided} drafts were sent unchanged. Let replies to people you know go out on their own?`;
+  if (people.length) {
+    const names = await namesOf(userId, people);
+    const named = people.map((a) => names.get(a) ?? a);
+    const who = named.length <= 3 ? named.join(", ").replace(/, ([^,]*)$/, " and $1") : `${named.slice(0, 2).join(", ")} and ${named.length - 2} others`;
+    const theirs = k.people.filter((p) => people.includes(p.address));
+    const sum = (f: (p: { decided: number; unchanged: number }) => number) => theirs.reduce((n, p) => n + f(p), 0);
+    text = `Your last ${sum((p) => p.decided)} drafts to ${who} went out unchanged ${sum((p) => p.unchanged)} times. Let Tabellar send to them on its own?`;
+  }
+  return { key: "proof:", kind: "proof", who: "Tabellar", text, about: "", subject: "", email_id: null, id: "", ...o };
 }
 
 // It was on screen today: it is not brought up on another day.
