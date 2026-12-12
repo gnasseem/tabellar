@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useApp } from "../AppShell";
 import { ModelSettings } from "../ModelSetup";
 import { ViewBar } from "../ui";
+import { setupGet } from "@/lib/setup";
 import AboutYou from "../settings/AboutYou";
 import Accounts, { RETURN_TAB } from "../settings/Accounts";
 import Appearance from "../settings/Appearance";
@@ -65,6 +66,12 @@ export default function SettingsView() {
   }, [part, section]);
   // Below md the section list and the chosen section show one at a time.
   const [listOpen, setListOpen] = useState(false);
+  // Plan only where Tabellar+ is offered or already in use.
+  const [planShown, setPlanShown] = useState(section === "plan");
+  useEffect(() => {
+    setupGet<{ offered: boolean; plan: string }>("/plan").then((p) => setPlanShown(p.offered || p.plan !== "free"), () => {});
+  }, []);
+  const sections = SECTIONS.filter((s) => s.id !== "plan" || planShown);
   const [saved, setSaved] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flash = useCallback(() => {
@@ -86,7 +93,7 @@ export default function SettingsView() {
       <ViewBar title="Settings" search={false} right={<span className="text-xs text-ink3" aria-live="polite">{saved ? "Saved" : ""}</span>} />
       <div className="flex min-h-0 flex-1">
         <nav className={`flex-none overflow-y-auto px-3 py-4 md:block md:w-[208px] ${listOpen ? "block w-full" : "hidden"}`} aria-label="Settings sections">
-          {SECTIONS.map((s) => (
+          {sections.map((s) => (
             <button key={s.id} aria-current={section === s.id ? "page" : undefined} onClick={() => go(s.id)} className={item(section === s.id)}>
               {s.label}
             </button>

@@ -4,10 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="google-site-verification" content="VRTG9i4z17SPZ39mLTiQVFCoi8894YvzUiAGAPw9Cp8" />
-    <title>Tabellar handles your mail</title>
-    <meta name="description" content="Tabellar sorts your mail, drafts your replies, keeps your todos and meetings and brings the day to Telegram or Slack. You decide how much it does on its own. Free and open source." />
-    <meta property="og:title" content="Tabellar handles your mail" />
-    <meta property="og:description" content="Sorts it, drafts replies, keeps todos and meetings. You decide how much it does on its own." />
+    <title>Tabellar, your inbox handled</title>
+    <meta name="description" content="Tabellar reads every email, drafts replies in your voice and only asks about what needs you. Free, open source, on your own computer." />
+    <meta property="og:title" content="Tabellar, your inbox handled" />
+    <meta property="og:description" content="Reads every email, drafts replies in your voice, and only asks about what needs you. Free and open source." />
     <meta property="og:image" content="https://gnasseem.github.io/tabellar/img/card.jpg" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#b8341f" />
@@ -17,10 +17,12 @@
   </head>
   <body>
     <a class="skip" href="#install">Skip to install</a>
+    <svg width="0" height="0" aria-hidden="true" style="position: absolute">
+      <clipPath id="t"><path d="M61 32L60.94 42.56L60.76 46.25L60.45 48.94L60.02 51.1L59.46 52.91L58.76 54.46L57.93 55.79L56.94 56.94L55.79 57.93L54.46 58.76L52.91 59.46L51.1 60.02L48.94 60.45L46.25 60.76L42.56 60.94L32 61L21.44 60.94L17.75 60.76L15.06 60.45L12.9 60.02L11.09 59.46L9.54 58.76L8.21 57.93L7.06 56.94L6.07 55.79L5.24 54.46L4.54 52.91L3.98 51.1L3.55 48.94L3.24 46.25L3.06 42.56L3 32L3.06 21.44L3.24 17.75L3.55 15.06L3.98 12.9L4.54 11.09L5.24 9.54L6.07 8.21L7.06 7.06L8.21 6.07L9.54 5.24L11.09 4.54L12.9 3.98L15.06 3.55L17.75 3.24L21.44 3.06L32 3L42.56 3.06L46.25 3.24L48.94 3.55L51.1 3.98L52.91 4.54L54.46 5.24L55.79 6.07L56.94 7.06L57.93 8.21L58.76 9.54L59.46 11.09L60.02 12.9L60.45 15.06L60.76 17.75L60.94 21.44Z" /></clipPath>
+    </svg>
     <main>
       <section class="tablet wax first">
         <svg class="press" viewBox="0 0 64 64" aria-hidden="true">
-          <clipPath id="t"><path d="M61 32L60.94 42.56L60.76 46.25L60.45 48.94L60.02 51.1L59.46 52.91L58.76 54.46L57.93 55.79L56.94 56.94L55.79 57.93L54.46 58.76L52.91 59.46L51.1 60.02L48.94 60.45L46.25 60.76L42.56 60.94L32 61L21.44 60.94L17.75 60.76L15.06 60.45L12.9 60.02L11.09 59.46L9.54 58.76L8.21 57.93L7.06 56.94L6.07 55.79L5.24 54.46L4.54 52.91L3.98 51.1L3.55 48.94L3.24 46.25L3.06 42.56L3 32L3.06 21.44L3.24 17.75L3.55 15.06L3.98 12.9L4.54 11.09L5.24 9.54L6.07 8.21L7.06 7.06L8.21 6.07L9.54 5.24L11.09 4.54L12.9 3.98L15.06 3.55L17.75 3.24L21.44 3.06L32 3L42.56 3.06L46.25 3.24L48.94 3.55L51.1 3.98L52.91 4.54L54.46 5.24L55.79 6.07L56.94 7.06L57.93 8.21L58.76 9.54L59.46 11.09L60.02 12.9L60.45 15.06L60.76 17.75L60.94 21.44Z" /></clipPath>
           <g clip-path="url(#t)"><rect width="64" height="21" /><rect y="27.5" width="28.75" height="40" /><rect x="35.25" y="27.5" width="30" height="40" /></g>
         </svg>
         <nav aria-label="Main">
@@ -28,67 +30,146 @@
             <svg viewBox="0 0 64 64" fill="currentColor" aria-hidden="true"><g clip-path="url(#t)"><rect width="64" height="21" /><rect y="27.5" width="28.75" height="40" /><rect x="35.25" y="27.5" width="30" height="40" opacity="0.6" /></g></svg>
             Tabellar
           </a>
-          <a href="#does">What it does</a>
-          <a class="keep" href="#install">Install</a>
-          <a href="https://github.com/gnasseem/tabellar">Source</a>
+          <a href="#how">How it works</a>
+          <a href="https://github.com/gnasseem/tabellar">GitHub</a>
+          <a class="keep pill" href="#install">Install</a>
         </nav>
         <div class="say">
-          <h1>Tabellar handles your mail</h1>
-          <div>
-            <p>It sorts your mail, drafts replies in your voice, keeps your todos and meetings, and reaches you on Telegram or Slack.</p>
-            <a class="btn" href="#install">Install it free</a>
+          <h1 aria-label="Your inbox, handled.">
+            <span class="ln" aria-hidden="true"><span style="--i: 0">Your</span></span>
+            <span class="ln" aria-hidden="true"><span style="--i: 1">inbox,</span></span>
+            <span class="ln" aria-hidden="true"><span style="--i: 2">handled.</span></span>
+          </h1>
+          <div class="lede">
+            <p>Tabellar reads every email, drafts replies in your voice, and only asks about what needs you.</p>
+            <div class="cta">
+              <a class="btn" href="#install">Install free</a>
+              <span>Open source. Mac, Windows and Linux.</span>
+            </div>
           </div>
         </div>
-        <picture class="window">
-          <source srcset="img/phone-dark.webp" media="(max-width: 680px) and (prefers-color-scheme: dark)" width="780" height="1480" />
-          <source srcset="img/phone-light.webp" media="(max-width: 680px)" width="780" height="1480" />
-          <source srcset="img/brief-dark.webp" media="(prefers-color-scheme: dark)" />
-          <img class="shot" src="img/brief-light.webp" width="2240" height="1400" alt="Tabellar's window, with made-up mail: four things need you today, each with its answers on the line. The reply to Daniel Reyes is open, with Yes and No." />
-        </picture>
+        <div class="stage">
+          <picture class="window">
+            <source srcset="img/phone-dark.webp" media="(max-width: 680px) and (prefers-color-scheme: dark)" width="780" height="1480" />
+            <source srcset="img/phone-light.webp" media="(max-width: 680px)" width="780" height="1480" />
+            <source srcset="img/brief-dark.webp" media="(prefers-color-scheme: dark)" />
+            <img class="shot" src="img/brief-light.webp" width="2240" height="1400" alt="Tabellar's Brief, with made-up mail: four things need you today, each with its answers on the line." />
+          </picture>
+        </div>
       </section>
 
-      <section class="tablet does" id="does">
-        <h2>Everything your mail needs</h2>
-        <ul class="tiles">
-          <li><b>A Brief each morning</b>What needs you today, each line with its answer. Send, Yes or Done without opening anything.</li>
-          <li><b>Replies in your voice</b>Drafted from the thread and your past mail. Where only you can decide, it leaves you the choice.</li>
-          <li><b>Telegram and Slack</b>The Brief and new mail on your phone. Tap to answer, or reply in a few words of your own.</li>
-          <li><b>Voice notes</b>Say the reply into Telegram. Tabellar writes it in your style and waits for your yes.</li>
-          <li><b>Hand it to an assistant</b>Pass a line to someone who helps you. Anything that sends as you comes back to you first.</li>
-          <li><b>Ask</b>An assistant that knows your mail. It finds, drafts, plans meetings and cleans up your inbox.</li>
-          <li><b>Automations in a sentence</b>"Archive receipts and label them Money." Bring your Gmail filters and Outlook rules too.</li>
-          <li><b>Todos and meetings</b>Taken from mail only when the email says so, with free times offered from your calendar.</li>
-          <li><b>Autopilot, person by person</b>Once your drafts to someone go out unchanged, let replies to them send on their own.</li>
-          <li><b>Follow-ups</b>Who owes you an answer, two days after you asked.</li>
-          <li><b>The small things</b>Sign-in codes copied as they arrive. Newsletters gone in one click.</li>
-          <li><b>For Claude too</b>Connect Claude or another AI program. It reads and prepares, never sends.</li>
+      <section class="tablet sort" id="how">
+        <div class="sort-say">
+          <h2>Nine emails in.<br />Four decisions out.</h2>
+          <p>Everything else is labelled, summed up or filed. You answer the rest in one tap.</p>
+          <p class="tally" aria-hidden="true"><span data-tally>9 new</span></p>
+        </div>
+        <div class="inbox" role="img" aria-label="Nine new emails. Five are handled on their own: a statement labelled Money, a newsletter summed up, a sign-in code copied, a sale marked read, a receipt labelled. Four stay: two replies drafted, a meeting to confirm and a todo.">
+          <div class="inbox-bar" aria-hidden="true"><b>Inbox</b><span data-count>9</span></div>
+          <ul aria-hidden="true">
+            <li class="quiet"><div><i>NB</i><b>Northwind Bank</b><span>Your November statement</span><em>Labelled Money</em></div></li>
+            <li><div><i>MO</i><b>Maya Okafor</b><span>Contract for the March pilot</span><em>Reply drafted</em></div></li>
+            <li class="quiet"><div><i>TW</i><b>The Weekly</b><span>Five things this week</span><em>Summed up</em></div></li>
+            <li><div><i>DR</i><b>Daniel Reyes</b><span>Dinner on Thursday?</span><em>Reply drafted</em></div></li>
+            <li class="quiet"><div><i>GH</i><b>GitHub</b><span>Your sign-in code</span><em>Code copied</em></div></li>
+            <li><div><i>PN</i><b>Priya Natarajan</b><span>Review moved to 3pm?</span><em>Meeting to confirm</em></div></li>
+            <li class="quiet"><div><i>SF</i><b>Shopfront</b><span>30% off this weekend</span><em>Marked read</em></div></li>
+            <li><div><i>SW</i><b>Sam Whitaker</b><span>Notes from Tuesday?</span><em>Todo added</em></div></li>
+            <li class="quiet"><div><i>AR</i><b>Aria Rail</b><span>Your ticket receipt</span><em>Labelled Travel</em></div></li>
+          </ul>
+          <p class="filed" aria-hidden="true">5 more labelled, summed up or filed</p>
+        </div>
+      </section>
+
+      <div class="bento">
+        <section class="tablet voice">
+          <div>
+            <h2>Replies in your voice</h2>
+            <p>Learned from what you have sent. Where only you can decide, it leaves you the choice.</p>
+          </div>
+          <div class="draft" role="img" aria-label="A drafted reply to Maya with two choices, 2 March or 9 March. 2 March is picked.">
+            <div aria-hidden="true">
+              <p class="to">To maya@northgate.example</p>
+              <p>Hi Maya,</p>
+              <p><span data-type="Legal is happy with the terms, so we can start on"></span><span class="picked" data-picked></span><i class="caret"></i></p>
+              <p class="pick"><span data-pick>2 March</span><span>9 March</span></p>
+              <p>Iris</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="tablet black phone">
+          <div>
+            <h2>Answer from your phone</h2>
+            <p>The Brief and new mail on Telegram or Slack. One tap sends.</p>
+          </div>
+          <div class="chat" role="img" aria-label="A message on the phone: Daniel Reyes asks about dinner on Thursday, with the drafted reply and a Send button. Send is tapped and the reply goes.">
+            <div class="bubble" aria-hidden="true">
+              <b>Daniel Reyes</b>
+              <span>Dinner on Thursday?</span>
+              <q>Thursday at 8 sounds lovely. See you there.</q>
+              <span class="keys"><span data-send>Send</span><span>No</span><span>More</span></span>
+            </div>
+            <div class="bubble sent" aria-hidden="true">Sent to Daniel. <u>Undo</u></div>
+          </div>
+        </section>
+
+        <section class="tablet rule">
+          <div>
+            <h2>Rules in a sentence</h2>
+            <p>Say what it should do from now on. It shows you what that would have caught before it runs.</p>
+          </div>
+          <div class="ask" role="img" aria-label="Typed: from now on, archive receipts and label them Money. Tabellar reads it back: when a receipt arrives, label it Money and archive it.">
+            <p class="field" aria-hidden="true"><span data-type="From now on, archive receipts and label them Money"></span><i class="caret"></i></p>
+            <ol aria-hidden="true">
+              <li><b>When</b>a receipt arrives</li>
+              <li><b>Label</b>Money</li>
+              <li><b>Then</b>archive it</li>
+            </ol>
+          </div>
+        </section>
+      </div>
+
+      <section class="more" aria-label="Also in Tabellar">
+        <ul>
+          <li>A Brief every morning</li>
+          <li>Ask your inbox anything</li>
+          <li>Meetings from your calendar</li>
+          <li>Follow-ups</li>
+          <li>Sign-in codes copied</li>
+          <li>One-click unsubscribe</li>
+          <li>Voice notes</li>
+          <li>Hand off to an assistant</li>
+          <li>Your Gmail filters, imported</li>
+          <li>Works with Claude</li>
         </ul>
       </section>
 
       <section class="tablet black levels">
         <div>
-          <h2>You decide how much it does</h2>
+          <h2>You set how much it does.</h2>
           <fieldset class="dial">
             <legend>How much Tabellar does on its own</legend>
             <label><input type="radio" name="level" value="observe" /><b>Observe</b><span>Sorts and tells you</span></label>
             <label><input type="radio" name="level" value="suggest" checked /><b>Suggest</b><span>Waits for your yes</span></label>
             <label><input type="radio" name="level" value="assist" /><b>Assist</b><span>Drafts and adds todos. You send</span></label>
-            <label><input type="radio" name="level" value="autopilot" /><b>Autopilot</b><span>Sends simple replies too, after a wait</span></label>
+            <label><input type="radio" name="level" value="autopilot" /><b>Autopilot</b><span>Sends simple replies, after a wait</span></label>
           </fieldset>
         </div>
-          <ul class="slips" aria-live="polite">
-            <li><span><b>Maya Okafor</b>2 March, or the 9th?</span><em></em></li>
-            <li><span><b>Tomas Lind</b>Which address do the proofs go to?</span><em></em></li>
-            <li><span><b>Sam Whitaker</b>Can you send the notes by Friday?</span><em></em></li>
-            <li><span><b>Priya Natarajan</b>Move the review to 3pm?</span><em></em></li>
-            <li><span><b>Northwind Bank</b>Your statement is ready</span><em></em></li>
-          </ul>
+        <ul class="slips" aria-live="polite">
+          <li><span><b>Maya Okafor</b>2 March, or the 9th?</span><em></em></li>
+          <li><span><b>Tomas Lind</b>Which address for the proofs?</span><em></em></li>
+          <li><span><b>Sam Whitaker</b>Notes by Friday?</span><em></em></li>
+          <li><span><b>Priya Natarajan</b>Move the review to 3pm?</span><em></em></li>
+          <li><span><b>Northwind Bank</b>Your statement is ready</span><em></em></li>
+        </ul>
       </section>
 
-      <div class="pair even">
+      <div class="pair">
         <section class="tablet works">
           <h2>Works with your mail</h2>
-          <p>Gmail, Outlook, iCloud, Fastmail, Yahoo and any IMAP mailbox, with your Google or Outlook calendar. A model on your Mac, or your own key for Claude, OpenAI or Gemini.</p>
+          <p class="names"><span>Gmail</span> <span>Outlook</span> <span>iCloud</span> <span>Fastmail</span> <span>Yahoo</span> <span>IMAP</span></p>
+          <p>Runs on your own computer, with a local model or your own key for Claude, OpenAI or Gemini.</p>
         </section>
         <section class="tablet never">
           <h2>What it never does</h2>
@@ -100,38 +181,33 @@
         </section>
       </div>
 
-      <section class="plans" id="install">
-        <h2>Install it</h2>
-        <div class="mark">
-          <div class="tablet black free">
-            <div>
-              <h3>Free</h3>
-              <p class="price">Open source</p>
-              <p>On your Mac, a Windows PC or a Linux machine, with a local model or your own API key.</p>
-            </div>
-            <div class="get">
-              <div class="os" role="tablist" aria-label="Your computer">
-                <button type="button" role="tab" data-os="mac" aria-selected="true">Mac and Linux</button>
-                <button type="button" role="tab" data-os="win" aria-selected="false">Windows</button>
-              </div>
-              <div data-for="mac">
-                <pre><code>curl -fsSL https://gnasseem.github.io/tabellar/install.sh | sh</code><button type="button" data-copy="curl -fsSL https://gnasseem.github.io/tabellar/install.sh | sh">Copy</button></pre>
-                <p>Paste it into Terminal and press Return. Setup takes a few minutes in Tabellar's window. <a href="install.sh">Read the installer</a></p>
-              </div>
-              <div data-for="win" hidden>
-                <pre><code>irm https://gnasseem.github.io/tabellar/install.ps1 | iex</code><button type="button" data-copy="irm https://gnasseem.github.io/tabellar/install.ps1 | iex">Copy</button></pre>
-                <p>Paste it into PowerShell and press Return. Setup takes a few minutes in Tabellar's window. <a href="install.ps1">Read the installer</a></p>
-              </div>
-            </div>
+      <section class="tablet black install" id="install">
+        <svg class="press" viewBox="0 0 64 64" aria-hidden="true">
+          <g clip-path="url(#t)"><rect width="64" height="21" /><rect y="27.5" width="28.75" height="40" /><rect x="35.25" y="27.5" width="30" height="40" /></g>
+        </svg>
+        <div>
+          <h2>Install it. It's free.</h2>
+          <p>One line, then a few minutes of setup in Tabellar's window.</p>
+        </div>
+        <div class="get">
+          <div class="os" role="tablist" aria-label="Your computer">
+            <button type="button" role="tab" data-os="mac" aria-selected="true">Mac and Linux</button>
+            <button type="button" role="tab" data-os="win" aria-selected="false">Windows</button>
+          </div>
+          <div data-for="mac">
+            <pre><code>curl -fsSL https://gnasseem.github.io/tabellar/install.sh | sh</code><button type="button" data-copy="curl -fsSL https://gnasseem.github.io/tabellar/install.sh | sh">Copy</button></pre>
+            <p>Paste it into Terminal. <a href="install.sh">Read the installer</a></p>
+          </div>
+          <div data-for="win" hidden>
+            <pre><code>irm https://gnasseem.github.io/tabellar/install.ps1 | iex</code><button type="button" data-copy="irm https://gnasseem.github.io/tabellar/install.ps1 | iex">Copy</button></pre>
+            <p>Paste it into PowerShell. <a href="install.ps1">Read the installer</a></p>
           </div>
         </div>
       </section>
 
       <section class="read">
         <h2>Your Google account</h2>
-        <div>
-          <p>Tabellar asks to read and manage your Gmail, Google Calendar and contacts. It uses them on your own computer only: to show and sort your mail, draft and send your replies, add labels and events, and suggest recipients. None of it goes to Tabellar's developer. <a href="privacy.html">Privacy policy</a></p>
-        </div>
+        <p>Tabellar asks to read and manage your Gmail, Google Calendar and contacts. It uses them on your own computer only: to show and sort your mail, draft and send your replies, add labels and events, and suggest recipients. None of it goes to Tabellar's developer. <a href="privacy.html">Privacy policy</a></p>
       </section>
     </main>
     <footer>
@@ -141,10 +217,143 @@
       </a>
       <a href="https://github.com/gnasseem/tabellar">Source</a>
       <a href="privacy.html">Privacy</a>
-      <a href="terms.html">Terms</a>
       <a href="https://github.com/gnasseem/tabellar/issues">Help</a>
     </footer>
     <script>
+      const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+      // Each demo plays while it is on screen, from the start each time round.
+      function plays(el, round, end) {
+        if (still) return end();
+        let seen = false;
+        let running = false;
+        new IntersectionObserver(([e]) => {
+          seen = e.isIntersecting;
+          if (seen && !running) go();
+        }, { threshold: 0.4 }).observe(el);
+        async function go() {
+          running = true;
+          while (seen) await round();
+          running = false;
+        }
+      }
+      async function type(span, ms = 34) {
+        const text = span.dataset.type;
+        for (let i = 1; i <= text.length; i++) {
+          span.textContent = text.slice(0, i);
+          await wait(ms);
+        }
+      }
+      async function tap(el) {
+        el.classList.add("tap");
+        await wait(380);
+        el.classList.remove("tap");
+      }
+
+      // Nine in, four out.
+      const sort = document.querySelector(".inbox");
+      const rows = [...sort.querySelectorAll("li")];
+      const tally = document.querySelector("[data-tally]");
+      const count = sort.querySelector("[data-count]");
+      const setSort = (stage) => {
+        sort.dataset.stage = stage;
+        tally.textContent = stage === "out" ? "4 need you. 5 handled." : "9 new";
+        count.textContent = stage === "out" ? "4" : "9";
+      };
+      plays(
+        sort,
+        async () => {
+          rows.forEach((li) => li.classList.remove("in", "on", "gone"));
+          setSort("in");
+          await wait(300);
+          for (const li of rows) {
+            li.classList.add("in");
+            await wait(90);
+          }
+          await wait(500);
+          for (const li of rows) {
+            li.classList.add("on");
+            await wait(230);
+          }
+          await wait(700);
+          for (const li of rows.filter((r) => r.classList.contains("quiet"))) {
+            li.classList.add("gone");
+            await wait(120);
+          }
+          setSort("out");
+          await wait(4200);
+        },
+        () => {
+          rows.forEach((li) => li.classList.add("in", "on", li.classList.contains("quiet") ? "gone" : "x"));
+          setSort("out");
+        },
+      );
+
+      // A draft that leaves the choice.
+      const draft = document.querySelector(".draft");
+      const draftText = draft.querySelector("[data-type]");
+      const picked = draft.querySelector("[data-picked]");
+      const pickBtn = draft.querySelector("[data-pick]");
+      plays(
+        draft,
+        async () => {
+          draft.className = "draft";
+          draftText.textContent = picked.textContent = "";
+          await wait(500);
+          await type(draftText);
+          draft.classList.add("offer");
+          await wait(1100);
+          await tap(pickBtn);
+          draft.classList.add("chose");
+          picked.textContent = " 2 March.";
+          await wait(3600);
+        },
+        () => {
+          draftText.textContent = draftText.dataset.type;
+          picked.textContent = " 2 March.";
+          draft.classList.add("offer", "chose");
+        },
+      );
+
+      // One tap from the phone.
+      const chat = document.querySelector(".chat");
+      const send = chat.querySelector("[data-send]");
+      plays(
+        chat,
+        async () => {
+          chat.className = "chat";
+          await wait(400);
+          chat.classList.add("in");
+          await wait(1800);
+          await tap(send);
+          chat.classList.add("sent");
+          await wait(3600);
+        },
+        () => chat.classList.add("in", "sent"),
+      );
+
+      // A rule from a sentence.
+      const ask = document.querySelector(".ask");
+      const askText = ask.querySelector("[data-type]");
+      plays(
+        ask,
+        async () => {
+          ask.className = "ask";
+          askText.textContent = "";
+          await wait(500);
+          await type(askText, 38);
+          await wait(350);
+          ask.classList.add("back");
+          await wait(4200);
+        },
+        () => {
+          askText.textContent = askText.dataset.type;
+          ask.classList.add("back");
+        },
+      );
+
+      // The level dial.
       const LEVELS = {
         observe: [["Needs you", "you"], ["Needs you", "you"], ["Needs you", "you"], ["Needs you", "you"], ["Summed up", "done"]],
         suggest: [["Reply to approve", "you"], ["Reply to approve", "you"], ["Todo to approve", "you"], ["Meeting to approve", "you"], ["Labelled Money", "done"]],
@@ -169,6 +378,7 @@
       }
       for (const input of document.querySelectorAll(".dial input")) input.addEventListener("change", () => show(input.value, true));
       show(document.querySelector(".dial input:checked").value, false);
+
       // The installer for this computer, and the other a tap away.
       const pick = (os) => {
         for (const t of document.querySelectorAll("[data-os]")) t.setAttribute("aria-selected", String(t.dataset.os === os));

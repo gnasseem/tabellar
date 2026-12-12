@@ -62,8 +62,8 @@ export const BUILT_IN_GOOGLE = {
 export const BUILT_IN_MICROSOFT = "5d0d05a5-5f0d-4942-a765-49eeb696596f";
 
 // The Tabellar+ service (plus/), where a code is exchanged for a model key.
-// TABELLAR_PLUS_URL set empty offers no Tabellar+.
-export const PLUS_URL = process.env.TABELLAR_PLUS_URL ?? "https://165-232-186-192.sslip.io";
+// Not offered unless TABELLAR_PLUS_URL names one.
+export const PLUS_URL = process.env.TABELLAR_PLUS_URL ?? "";
 
 export type ModelConfig = {
   provider?: string; // "ollama", "openrouter", "anthropic", "openai", ... (setup's provider list)
